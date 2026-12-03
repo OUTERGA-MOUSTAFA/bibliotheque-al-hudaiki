@@ -125,7 +125,7 @@ jobs:
           echo "FICHIER_GPG=$FICHIER.gpg" >> "$GITHUB_ENV"
 
       - name: Conserver la sauvegarde chiffrée (30 jours)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.FICHIER_GPG }}
           path: ${{ env.FICHIER_GPG }}
