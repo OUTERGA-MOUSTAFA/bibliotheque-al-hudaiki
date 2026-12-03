@@ -1,0 +1,82 @@
+# À lancer UNE SEULE FOIS : copie la base Neon (actuelle) vers la nouvelle base PostgreSQL de Railway.
+# Actions → « Migration Neon → Railway » → Run workflow → taper MIGRER.
+#
+# Secrets requis (les mêmes que la sauvegarde) : NEON_DATABASE_URL, RAILWAY_DATABASE_URL
+#
+# Ordre conseillé :
+#   1. mettre le site en pause (ou prévenir : les écritures pendant la copie seraient perdues)
+#   2. lancer ce workflow
+#   3. dans Railway, service backend : DB_URL = ${{Postgres.DATABASE_URL}} puis redéployer
+#   4. vérifier le site, puis laisser tourner la sauvegarde nocturne (Railway → Neon)
+
+name: Migration Neon → Railway
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Tapez MIGRER pour copier Neon vers Railway'
+        required: true
+      ecraser:
+        description: 'Railway contient déjà des livres : les écraser quand même ?'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-neon   # jamais en même temps que la sauvegarde nocturne
+  cancel-in-progress: false
+
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PG_BIN: /usr/lib/postgresql/18/bin
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      RAILWAY_DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
+    steps:
+      - name: Confirmation
+        if: inputs.confirmation != 'MIGRER'
+        run: |
+          echo "::error::Confirmation absente : tapez MIGRER."
+          exit 1
+
+      - name: Installer les outils PostgreSQL 18
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-18
+
+      # Garde-fou : ne pas écraser par erreur une base Railway déjà utilisée
+      - name: Vérifier que Railway est vide
+        if: ${{ !inputs.ecraser }}
+        run: |
+          set -euo pipefail
+          N=$($PG_BIN/psql "$RAILWAY_DATABASE_URL" -tAc "SELECT CASE WHEN to_regclass('public.books') IS NULL THEN 0 ELSE (SELECT count(*) FROM books) END")
+          if [ "$N" != "0" ]; then
+            echo "::error::Railway contient déjà $N livres. Relancez avec « écraser » coché si c'est voulu."
+            exit 1
+          fi
+
+      - name: Copier Neon vers Railway
+        run: |
+          set -euo pipefail
+          $PG_BIN/pg_dump "$NEON_DATABASE_URL" --format=custom --no-owner --no-privileges --file migration.dump
+          $PG_BIN/pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction \
+            --exit-on-error -d "$RAILWAY_DATABASE_URL" migration.dump
+
+      - name: Comparer les deux bases
+        run: |
+          set -euo pipefail
+          REQUETE="SELECT (SELECT count(*) FROM users) || ' utilisateurs, ' || (SELECT count(*) FROM books) || ' livres, ' || (SELECT count(*) FROM loans) || ' prêts'"
+          echo "Neon    : $($PG_BIN/psql "$NEON_DATABASE_URL" -tAc "$REQUETE")"
+          echo "Railway : $($PG_BIN/psql "$RAILWAY_DATABASE_URL" -tAc "$REQUETE")"
+
+      - name: Nettoyer
+        if: always()
+        run: rm -f migration.dump

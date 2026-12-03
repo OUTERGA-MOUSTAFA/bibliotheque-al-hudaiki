@@ -1,18 +1,22 @@
-# Sauvegarde quotidienne de la base Neon.
-# Neon (offre gratuite) ne garde que 6 heures d'historique : cette copie permet de revenir
-# plusieurs jours en arrière. Le fichier est CHIFFRÉ (il contient des données personnelles :
-# CIN, téléphones…) puis conservé 30 jours dans les « artifacts » de GitHub Actions.
+# Sauvegarde quotidienne : la base PRINCIPALE est sur Railway, Neon devient la copie de secours.
+# Chaque nuit :
+#   1. copie de la base Railway (pg_dump)
+#   2. fichier CHIFFRÉ (données personnelles : CIN, téléphones…) gardé 30 jours dans les « artifacts » GitHub
+#   3. la même copie remplace le contenu de Neon : si Railway tombe, Neon a les données de la veille
 #
-# Secrets à créer : Settings → Secrets and variables → Actions → New repository secret
-#   NEON_DATABASE_URL   chaîne de connexion DIRECTE de Neon (sans « -pooler » dans l'hôte)
-#                       ex. postgresql://neondb_owner:MOT_DE_PASSE@ep-xxx.eu-west-2.aws.neon.tech/neondb?sslmode=require
-#   BACKUP_PASSPHRASE   phrase secrète longue, gardée aussi ailleurs (sans elle, la sauvegarde est illisible)
+# Secrets : Settings → Secrets and variables → Actions → New repository secret
+#   RAILWAY_DATABASE_URL  Railway → service Postgres → Variables → DATABASE_PUBLIC_URL
+#                         (l'adresse PUBLIQUE : GitHub est hors du réseau privé de Railway)
+#   NEON_DATABASE_URL     chaîne de connexion DIRECTE de Neon (sans « -pooler » dans l'hôte)
+#   BACKUP_PASSPHRASE     phrase secrète longue, gardée aussi ailleurs (sans elle, le fichier est illisible)
 #
-# Restaurer :
-#   gpg --batch --passphrase "PHRASE" -d neondb-AAAA-MM-JJ.dump.gpg > neondb.dump
-#   pg_restore --clean --if-exists --no-owner -d "CHAINE_DE_CONNEXION" neondb.dump
+# Restaurer un fichier chiffré :
+#   gpg --batch --passphrase "PHRASE" -d base-AAAA-MM-JJ.dump.gpg > base.dump
+#   pg_restore --clean --if-exists --no-owner --no-privileges -d "CHAINE_DE_CONNEXION" base.dump
+#
+# Basculer sur Neon en urgence : dans Railway, mettre DB_URL = NEON_DATABASE_URL sur le service backend.
 
-name: Sauvegarde Neon
+name: Sauvegarde Railway → Neon
 
 on:
   schedule:
@@ -28,59 +32,107 @@ concurrency:
 
 jobs:
   backup:
-    # Version figée : « ubuntu-latest » passe à Ubuntu 26 le 19/10/2026, et le dépôt
-    # apt de PostgreSQL n'est pas toujours prêt dès la sortie d'une nouvelle version
+    # Version figée : le dépôt apt de PostgreSQL n'est pas toujours prêt pour la toute dernière Ubuntu
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      PG_BIN: /usr/lib/postgresql/18/bin
     steps:
       - name: Vérifier les secrets
         env:
+          RAILWAY_DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
-          if [ -z "$NEON_DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
-            echo "::error::Secrets NEON_DATABASE_URL et BACKUP_PASSPHRASE requis (voir l'en-tête du fichier)."
+          for nom in RAILWAY_DATABASE_URL NEON_DATABASE_URL BACKUP_PASSPHRASE; do
+            if [ -z "${!nom}" ]; then
+              echo "::error::Secret $nom manquant (voir l'en-tête du fichier)."
+              exit 1
+            fi
+          done
+          # Erreur fréquente : copier « psql 'postgresql://…' », ou ajouter des guillemets
+          for nom in RAILWAY_DATABASE_URL NEON_DATABASE_URL; do
+            case "${!nom}" in
+              postgresql://*|postgres://*) ;;
+              *) echo "::error::$nom doit commencer par postgresql:// (sans « psql », sans guillemets ni espaces)."; exit 1 ;;
+            esac
+          done
+          case "$RAILWAY_DATABASE_URL" in
+            *.railway.internal*) echo "::error::RAILWAY_DATABASE_URL est l'adresse PRIVÉE : prenez DATABASE_PUBLIC_URL."; exit 1 ;;
+          esac
+          # Garde-fou : la sauvegarde ÉCRASE Neon. Si les deux adresses sont identiques, on écraserait la source.
+          if [ "$RAILWAY_DATABASE_URL" = "$NEON_DATABASE_URL" ]; then
+            echo "::error::RAILWAY_DATABASE_URL et NEON_DATABASE_URL sont identiques."
             exit 1
           fi
-          # Erreur fréquente : copier la version « psql 'postgresql://…' » de Neon, ou ajouter des guillemets.
-          # pg_dump ne reconnaît alors pas l'adresse et cherche une base locale (/var/run/postgresql).
           case "$NEON_DATABASE_URL" in
-            postgresql://*|postgres://*) ;;
-            *) echo "::error::NEON_DATABASE_URL doit commencer par postgresql:// (sans « psql », sans guillemets ni espaces)."; exit 1 ;;
-          esac
-          case "$NEON_DATABASE_URL" in
-            *-pooler.*) echo "::warning::Hôte « -pooler » : préférez la connexion directe de Neon pour pg_dump." ;;
+            *-pooler.*) echo "::warning::Hôte « -pooler » : préférez la connexion directe de Neon pour pg_restore." ;;
           esac
 
-      # Neon utilise PostgreSQL 18 : pg_dump doit être de la même version ou plus récent
-      - name: Installer pg_dump 18
+      # pg_dump doit être de la même version que le serveur ou plus récent
+      - name: Installer les outils PostgreSQL 18
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-18
-          /usr/lib/postgresql/18/bin/pg_dump --version
+          $PG_BIN/pg_dump --version
 
-      - name: Sauvegarder et chiffrer
+      - name: Copier la base Railway
+        env:
+          RAILWAY_DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          FICHIER="base-$(date -u +%Y-%m-%d).dump"
+          $PG_BIN/pg_dump "$RAILWAY_DATABASE_URL" --format=custom --no-owner --no-privileges --file "$FICHIER"
+          # Contrôle : le fichier doit contenir les tables principales
+          $PG_BIN/pg_restore --list "$FICHIER" | grep -E "TABLE DATA public (users|books|loans)" || { echo "::error::Sauvegarde incomplète"; exit 1; }
+          ls -lh "$FICHIER"
+          echo "FICHIER=$FICHIER" >> "$GITHUB_ENV"
+
+      # Tout ou rien (--single-transaction) : en cas d'erreur, Neon garde la copie de la veille
+      - name: Mettre la copie dans Neon
         env:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          $PG_BIN/pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction \
+            --exit-on-error -d "$NEON_DATABASE_URL" "$FICHIER"
+
+      - name: Vérifier que Neon a les mêmes données
+        env:
+          RAILWAY_DATABASE_URL: ${{ secrets.RAILWAY_DATABASE_URL }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          REQUETE="SELECT (SELECT count(*) FROM users) || ' utilisateurs, ' || (SELECT count(*) FROM books) || ' livres, ' || (SELECT count(*) FROM loans) || ' prêts'"
+          SOURCE=$($PG_BIN/psql "$RAILWAY_DATABASE_URL" -tAc "$REQUETE")
+          COPIE=$($PG_BIN/psql "$NEON_DATABASE_URL" -tAc "$REQUETE")
+          echo "Railway : $SOURCE"
+          echo "Neon    : $COPIE"
+          # Un écart minime est possible si quelqu'un a écrit pendant la sauvegarde : simple avertissement
+          [ "$SOURCE" = "$COPIE" ] || echo "::warning::Nombres différents (écriture pendant la sauvegarde ?) : Railway=$SOURCE / Neon=$COPIE"
+
+      - name: Chiffrer la sauvegarde
+        env:
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           set -euo pipefail
-          FICHIER="neondb-$(date -u +%Y-%m-%d).dump"
-          /usr/lib/postgresql/18/bin/pg_dump "$NEON_DATABASE_URL" --format=custom --no-owner --no-privileges --file "$FICHIER"
-          # Contrôle : le fichier doit lister les tables principales
-          /usr/lib/postgresql/18/bin/pg_restore --list "$FICHIER" | grep -E "TABLE DATA public (users|books|loans)" || { echo "::error::Sauvegarde incomplète"; exit 1; }
           gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase "$BACKUP_PASSPHRASE" -o "$FICHIER.gpg" "$FICHIER"
           rm -f "$FICHIER"
           ls -lh "$FICHIER.gpg"
-          echo "FICHIER=$FICHIER.gpg" >> "$GITHUB_ENV"
+          echo "FICHIER_GPG=$FICHIER.gpg" >> "$GITHUB_ENV"
 
-      - name: Conserver la sauvegarde (30 jours)
+      - name: Conserver la sauvegarde chiffrée (30 jours)
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.FICHIER }}
-          path: ${{ env.FICHIER }}
+          name: ${{ env.FICHIER_GPG }}
+          path: ${{ env.FICHIER_GPG }}
           retention-days: 30
           if-no-files-found: error
+
+      # Ne jamais laisser la copie EN CLAIR sur le runner, même en cas d'échec
+      - name: Nettoyer
+        if: always()
+        run: rm -f base-*.dump

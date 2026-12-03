@@ -7,7 +7,12 @@ RUN apt-get update && apt-get install -y \
     zip \
     unzip \
     git \
-    && docker-php-ext-install pdo pdo_pgsql zip
+    && docker-php-ext-install pdo pdo_pgsql zip opcache
+
+# 1b. OPcache : PHP garde le code compilé en mémoire au lieu de relire et recompiler
+#     les ~3000 fichiers de Laravel à CHAQUE requête (souvent 2 à 3 fois plus rapide).
+#     validate_timestamps=0 : le code ne change jamais dans un conteneur (nouveau déploiement = nouvelle image).
+RUN printf 'opcache.enable=1\nopcache.enable_cli=0\nopcache.memory_consumption=128\nopcache.interned_strings_buffer=16\nopcache.max_accelerated_files=20000\nopcache.validate_timestamps=0\nrealpath_cache_size=4096K\nrealpath_cache_ttl=600\n' > "$PHP_INI_DIR/conf.d/zz-opcache.ini"
 
 # 2. Apache : un seul MPM (prefork, requis par mod_php) + mod_rewrite (routes Laravel)
 #    On supprime TOUS les MPM activés puis on ne remet que prefork.
@@ -89,7 +94,10 @@ RUN echo 'grep -rn "LoadModule mpm_" /etc/apache2/apache2.conf /etc/apache2/conf
 # On remplace la ligne entière (et pas « 80 » partout) : relancé, le script ne change pas 8080 en 808080
 RUN echo 'sed -ri "s/^Listen [0-9]+$/Listen ${PORT:-80}/" /etc/apache2/ports.conf' >> /usr/local/bin/start.sh
 RUN echo 'sed -ri "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:${PORT:-80}>/" /etc/apache2/sites-available/000-default.conf' >> /usr/local/bin/start.sh
-RUN echo 'php artisan config:clear' >> /usr/local/bin/start.sh
+# Caches de Laravel (configuration, routes, événements, vues), construits AU DÉMARRAGE
+# pour lire les variables Railway. Avant : config:clear → Laravel relisait tout à chaque requête.
+# En cas d'échec, on revient sans cache plutôt que de bloquer le site.
+RUN echo 'php artisan optimize || { echo "optimize a échoué : démarrage sans cache"; php artisan optimize:clear; }' >> /usr/local/bin/start.sh
 RUN echo 'rm -f /var/www/html/public/storage' >> /usr/local/bin/start.sh
 RUN echo 'php artisan storage:link' >> /usr/local/bin/start.sh
 # Met la base Neon à jour (colonnes « lu », avis…). En cas d'échec, message dans les logs sans bloquer le site
