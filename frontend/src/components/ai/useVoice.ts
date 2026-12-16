@@ -10,6 +10,37 @@ const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp
 
 export type RecorderState = 'idle' | 'recording' | 'unsupported' | 'denied';
 
+// Gemini ne lit pas le WebM (format d'enregistrement de Chrome) : on convertit l'enregistrement
+// en WAV mono 16 kHz, accepté partout et largement suffisant pour la voix (~32 Ko par seconde).
+const WAV_RATE = 16_000;
+
+async function toWav(recording: Blob): Promise<Blob> {
+  const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(await recording.arrayBuffer());
+    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * WAV_RATE), WAV_RATE);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start();
+    const samples = (await offline.startRendering()).getChannelData(0);
+
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const text = (offset: number, value: string) => [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+    text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVE');
+    text(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, WAV_RATE, true); view.setUint32(28, WAV_RATE * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    text(36, 'data'); view.setUint32(40, samples.length * 2, true);
+    samples.forEach((s, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 0x7fff, true));
+
+    return new Blob([buffer], { type: 'audio/wav' });
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
 export function useVoiceRecorder(onRecorded: (audio: Blob) => void) {
   const [state, setState] = useState<RecorderState>('idle');
   const [seconds, setSeconds] = useState(0);
@@ -56,7 +87,9 @@ export function useVoiceRecorder(onRecorded: (audio: Blob) => void) {
         const tooShort = Date.now() - startedAt.current < 700;
         const blob = new Blob(chunks.current, { type: rec.mimeType || 'audio/webm' });
         cleanup();
-        if (!cancelled.current && !tooShort && blob.size > 0) onRecordedRef.current(blob);
+        if (cancelled.current || tooShort || !blob.size) return;
+        // Conversion en WAV ; si le navigateur n'y arrive pas, on envoie l'original
+        toWav(blob).then((wav) => onRecordedRef.current(wav), () => onRecordedRef.current(blob));
       };
       recorder.current = rec;
       startedAt.current = Date.now();

@@ -17,6 +17,12 @@ class GeminiClient
     // $contents : historique au format Gemini [['role' => 'user'|'model', 'parts' => [...]], ...]
     public function generate(string $model, array $contents, ?string $system = null, array $tools = [], array $config = []): array
     {
+        // Gemini 3 « réfléchit » beaucoup par défaut, ce qui ralentit chaque réponse de plusieurs
+        // secondes. Pour un assistant de bibliothèque, un raisonnement court suffit (AI_THINKING_LEVEL).
+        if (str_starts_with($model, 'gemini-3') && ! isset($config['thinkingConfig']) && config('ai.thinking_level')) {
+            $config['thinkingConfig'] = ['thinkingLevel' => config('ai.thinking_level')];
+        }
+
         $body = array_filter([
             'systemInstruction' => $system ? ['parts' => [['text' => $system]]] : null,
             'contents' => $contents,
@@ -25,8 +31,19 @@ class GeminiClient
             // Les filtres de sécurité par défaut de Google restent actifs
         ]);
 
+        $debut = microtime(true);
         try {
-            $response = $this->post("models/{$model}:generateContent", $body);
+            try {
+                $response = $this->post("models/{$model}:generateContent", $body);
+            } catch (RuntimeException $e) {
+                // Réglage de réflexion refusé par ce modèle (400) : on réessaie sans lui
+                $refuse = $e->getPrevious() instanceof RequestException && $e->getPrevious()->response->status() === 400;
+                if (! $refuse || ! isset($body['generationConfig']['thinkingConfig'])) {
+                    throw $e;
+                }
+                unset($body['generationConfig']['thinkingConfig']);
+                $response = $this->post("models/{$model}:generateContent", array_filter($body));
+            }
         } catch (ModeleIntrouvable $e) {
             // Modèle retiré ou non ouvert à ce projet (fréquent avec les nouvelles clés « AQ. ») :
             // on bascule sur l'alias « latest » de Google plutôt que de casser l'assistant
@@ -37,6 +54,9 @@ class GeminiClient
             Log::warning("Gemini : modèle {$model} indisponible, bascule sur {$secours}");
             $response = $this->post("models/{$secours}:generateContent", $body);
         }
+
+        // Durée de chaque appel dans les logs : pour voir quelle étape ralentit l'assistant
+        Log::info('Gemini generate', ['model' => $model, 'ms' => (int) ((microtime(true) - $debut) * 1000), 'tools' => count($tools)]);
 
         $candidate = $response['candidates'][0] ?? null;
         if (! $candidate || empty($candidate['content']['parts'])) {

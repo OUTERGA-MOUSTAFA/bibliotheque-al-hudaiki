@@ -8,7 +8,6 @@ return [
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
-        // Modèle de conversation : l'alias « latest » suit la dernière version Flash stable de Google
         // Versions stables précises (recommandé par Google en production) ; si l'une n'est pas
         // ouverte à votre clé, l'assistant bascule tout seul sur fallback_model
         'chat_model' => env('AI_CHAT_MODEL', 'gemini-3.6-flash'),
@@ -20,6 +19,10 @@ return [
         'embedding_model' => env('AI_EMBEDDING_MODEL', 'gemini-embedding-001'),
         'timeout' => (int) env('AI_TIMEOUT', 30),
     ],
+
+    // Niveau de réflexion des modèles Gemini 3 : « low » = réponses rapides (recommandé ici),
+    // « high » = plus de raisonnement mais plusieurs secondes de plus. Vide = réglage de Google.
+    'thinking_level' => env('AI_THINKING_LEVEL', 'low'),
 
     // Taille des vecteurs stockés dans book_embeddings (pgvector). Changer cette valeur
     // demande une nouvelle migration et une réindexation (php artisan ai:index-books --force).

@@ -17,6 +17,9 @@ class LibraryAgent
     // Intentions pour lesquelles on cherche des livres avant de répondre
     private const AVEC_RECHERCHE = ['search_books', 'book_details', 'request_book'];
 
+    // Salutations, remerciements, hors sujet : réponse directe en un seul appel, sans outils (plus rapide)
+    private const SANS_OUTILS = ['smalltalk', 'out_of_scope'];
+
     public function __construct(
         private GeminiClient $gemini,
         private BookRetriever $retriever,
@@ -30,6 +33,7 @@ class LibraryAgent
      */
     public function repondre(User $user, string $message, string $locale, bool $vocal = false): array
     {
+        $debut = microtime(true);
         $admin = $user->hasRole('admin');
         $conversation = $this->memoire->conversation($user);
         $memoire = $this->memoire->bloc($conversation, $user, $admin);
@@ -64,7 +68,7 @@ class LibraryAgent
             $memoire,
         );
 
-        $texte = $this->boucleOutils($contenus, $systeme, $outils);
+        $texte = $this->boucleOutils($contenus, $systeme, $outils, avecOutils: ! in_array($analyse['intent'], self::SANS_OUTILS, true));
 
         $reponse = [
             'reply' => $texte !== '' ? $texte : $this->messageDeSecours($analyse['language']),
@@ -74,6 +78,8 @@ class LibraryAgent
         ];
 
         [$question, $assistant] = $this->memoire->enregistrer($conversation, $message, $vocal, $reponse);
+
+        Log::info('Assistant IA : réponse', ['intent' => $analyse['intent'], 'ms' => (int) ((microtime(true) - $debut) * 1000)]);
 
         return $reponse + ['messages' => [$question->pourInterface(), $assistant->pourInterface()]];
     }
@@ -134,9 +140,9 @@ class LibraryAgent
     }
 
     // Le modèle répond, appelle des outils, reçoit leurs résultats… jusqu'à une réponse finale
-    private function boucleOutils(array $conversation, string $systeme, AgentTools $outils): string
+    private function boucleOutils(array $conversation, string $systeme, AgentTools $outils, bool $avecOutils = true): string
     {
-        $declarations = $outils->declarations();
+        $declarations = $avecOutils ? $outils->declarations() : [];
         $max = (int) config('ai.max_tool_rounds', 5);
 
         for ($tour = 0; $tour <= $max; $tour++) {

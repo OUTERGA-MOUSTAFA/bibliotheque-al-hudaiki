@@ -651,8 +651,8 @@
     "empty": "Aucune catégorie pour le moment"
   },
   "assistant": {
-    "name": "Hudaiki · Assistant",
-    "open": "Ouvrir l’assistant de la bibliothèque",
+    "name": "Hudaigy · Assistant",
+    "open": "Ouvrir Hudaigy, l’assistant de la bibliothèque",
     "close": "Fermer",
     "new_chat": "Nouvelle conversation",
     "subtitle_reader": "Trouvez et demandez un livre en une question",
@@ -725,6 +725,7 @@
     "mic_unsupported": "Votre navigateur ne permet pas l’enregistrement vocal.",
     "read_aloud": "Écouter",
     "stop_reading": "Arrêter la lecture",
-    "follow_request": "Suivre ma demande →"
+    "follow_request": "Suivre ma demande →",
+    "thinking_slow": "Je vérifie le catalogue et le stock, encore quelques secondes…"
   }
 }

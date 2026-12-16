@@ -96,7 +96,7 @@ class AiChatController extends Controller
             throw $e;
         } catch (\Throwable $e) {
             Log::warning('Assistant IA : transcription échouée', ['user_id' => $user->id, 'error' => $e->getMessage()]);
-            abort(503, __("L'assistant n'est pas disponible pour le moment."));
+            abort(503, __("Le message vocal n'a pas pu être lu. Réessayez, ou écrivez votre question."));
         }
 
         if ($message === '') {

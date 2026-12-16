@@ -433,4 +433,31 @@ class AiAssistantTest extends TestCase
             ->expectsOutputToContain('Assistant prêt.')
             ->assertSuccessful();
     }
+
+    public function test_reflexion_courte_et_repli_si_le_modele_la_refuse(): void
+    {
+        config(['ai.gemini.chat_model' => 'gemini-3.6-flash', 'ai.thinking_level' => 'low']);
+        Sanctum::actingAs($this->lecteur());
+        Http::fake(function (Request $request) {
+            $this->envoyees[] = $request;
+            // Le modèle refuse le réglage de réflexion une fois : l'appel est refait sans lui
+            if (str_contains($request->url(), 'gemini-3.6-flash:') && isset($request['generationConfig']['thinkingConfig'])) {
+                return Http::response(['error' => ['message' => 'Unknown field thinkingLevel']], 400);
+            }
+            return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Bonjour !']]]]]]);
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Bonjour'])->assertOk()->assertJsonPath('reply', 'Bonjour !');
+
+        $appels = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'gemini-3.6-flash:'))->values();
+        $this->assertSame('low', $appels[0]['generationConfig']['thinkingConfig']['thinkingLevel']);
+        $this->assertArrayNotHasKey('thinkingConfig', $appels[1]['generationConfig'] ?? []);
+    }
+
+    public function test_le_prompt_donne_le_bon_nom_a_l_assistant(): void
+    {
+        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), false, 'fr', '', 'smalltalk');
+        $this->assertStringContainsString('"Hudaigy"', $prompt);
+        $this->assertStringContainsString('حظيكي', $prompt);
+    }
 }

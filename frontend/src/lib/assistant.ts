@@ -62,7 +62,7 @@ export async function sendToAssistant(message: string): Promise<AssistantReply> 
 
 // Message vocal : l'API le transcrit (Gemini) puis répond comme à un message écrit
 export async function sendVoiceToAssistant(audio: Blob): Promise<AssistantReply> {
-  const extension = audio.type.includes('mp4') ? 'm4a' : audio.type.includes('ogg') ? 'ogg' : 'webm';
+  const extension = audio.type.includes('wav') ? 'wav' : audio.type.includes('mp4') ? 'm4a' : audio.type.includes('ogg') ? 'ogg' : 'webm';
   const data = new FormData();
   data.append('audio', new File([audio], `message.${extension}`, { type: audio.type || 'audio/webm' }));
   const res = await api.post<AssistantReply>('/assistant/chat', data, {

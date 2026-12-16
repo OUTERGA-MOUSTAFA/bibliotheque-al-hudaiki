@@ -31,6 +31,8 @@ export default function AiAssistant() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [bookOpen, setBookOpen] = useState<Book | null>(null);
+  // Réponse longue (recherche, plusieurs vérifications) : on le dit au lieu de laisser un simple « … »
+  const [slow, setSlow] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pressStart = useRef(0);
@@ -66,6 +68,12 @@ export default function AiAssistant() {
       setLoadingHistory(false);
     }
   };
+
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setTimeout(() => setSlow(true), 8000);
+    return () => { clearTimeout(timer); setSlow(false); };
+  }, [sending]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -232,7 +240,7 @@ export default function AiAssistant() {
 
             {sending && (
               <div className="flex items-center gap-2 text-xs text-stone-500">
-                <Loader2 size={14} className="animate-spin" /> {t('thinking')}
+                <Loader2 size={14} className="animate-spin" /> {slow ? t('thinking_slow') : t('thinking')}
               </div>
             )}
           </div>
