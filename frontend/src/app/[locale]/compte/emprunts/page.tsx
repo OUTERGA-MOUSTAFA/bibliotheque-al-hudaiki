@@ -3,8 +3,10 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
-import { Calendar, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { Calendar, AlertCircle, CheckCircle, Loader2, Hourglass, XCircle } from 'lucide-react';
+import { toast } from 'sonner';
+import { api, apiErrorMessage } from '@/lib/api';
+import type { LoanRequest } from '@/types';
 import { formatDate } from '@/lib/format';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 
@@ -24,17 +26,65 @@ export default function MyLoansPage() {
   const locale = useLocale();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);
+  // Demandes faites via l'assistant IA (en attente de l'admin, ou décidées récemment)
+  const [requests, setRequests] = useState<LoanRequest[]>([]);
 
   useEffect(() => {
-    api.get('/my-loans')
-      .then(({ data }) => setLoans(data.data || []))
-      .finally(() => setLoading(false));
+    Promise.all([
+      api.get('/my-loans').then(({ data }) => setLoans(data.data || [])),
+      api.get<{ data: LoanRequest[] }>('/my-loan-requests').then(({ data }) => setRequests(data.data || [])).catch(() => {}),
+    ]).finally(() => setLoading(false));
   }, []);
+
+  const cancelRequest = async (id: number) => {
+    if (!confirm(t('confirm_cancel_request'))) return;
+    try {
+      await api.post(`/loan-requests/${id}/cancel`);
+      setRequests((all) => all.map((r) => (r.id === id ? { ...r, statut: 'annulee' } : r)));
+    } catch (err) {
+      toast.error(apiErrorMessage(err, t('cancel_error')));
+    }
+  };
+
+  const visibleRequests = requests.filter((r) => r.statut === 'en_attente' || r.statut === 'refusee').slice(0, 6);
 
   return (
     <ProtectedRoute>
       <div className="mx-auto max-w-5xl px-4 py-12">
         <h1 className="text-3xl font-bold text-stone-900 mb-8">📚 {t('loans_title')}</h1>
+
+        {!loading && visibleRequests.length > 0 && (
+          <section className="mb-10">
+            <h2 className="text-lg font-bold text-stone-900 mb-3">{t('requests_title')}</h2>
+            <div className="space-y-3">
+              {visibleRequests.map((r) => (
+                <div key={r.id} className="bg-white rounded-2xl border border-stone-200 p-4 flex items-center gap-4">
+                  <div className="w-12 h-16 rounded-lg bg-sand overflow-hidden shrink-0">
+                    {r.book?.image && <Image src={r.book.image} alt={r.book.titre} width={48} height={64} className="object-cover w-full h-full" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-stone-900 truncate">{r.book?.titre}</p>
+                    <p className="text-xs text-stone-500">{formatDate(r.created_at, locale)} · {t('request_days', { count: r.borrow_days })}</p>
+                    {r.statut === 'en_attente' ? (
+                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 bg-gold-50 text-gold-700 rounded-full">
+                        <Hourglass size={12} /> {t('request_pending')}
+                      </span>
+                    ) : (
+                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 bg-coral-50 text-coral-700 rounded-full">
+                        <XCircle size={12} /> {t('request_rejected')}{r.motif_refus ? ` — ${r.motif_refus}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  {r.statut === 'en_attente' && (
+                    <button type="button" onClick={() => cancelRequest(r.id)} className="text-xs font-semibold text-coral-600 hover:underline shrink-0">
+                      {t('cancel_request')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {loading ? (
           <div className="flex justify-center py-12"><Loader2 className="animate-spin text-brand-600" /></div>

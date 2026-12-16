@@ -102,6 +102,8 @@ RUN echo 'rm -f /var/www/html/public/storage' >> /usr/local/bin/start.sh
 RUN echo 'php artisan storage:link' >> /usr/local/bin/start.sh
 # Met la base Neon à jour (colonnes « lu », avis…). En cas d'échec, message dans les logs sans bloquer le site
 RUN echo 'php artisan migrate --force || echo "migrate a échoué : vérifiez les variables DB_* dans Railway"' >> /usr/local/bin/start.sh
+# Assistant IA : indexe en arrière-plan les livres nouveaux ou modifiés (sans clé Gemini : ne fait rien)
+RUN echo '(php artisan ai:index-books || echo "ai:index-books a échoué : l assistant cherchera par mots-clés") &' >> /usr/local/bin/start.sh
 RUN echo 'exec apache2-foreground' >> /usr/local/bin/start.sh
 RUN chmod +x /usr/local/bin/start.sh
 

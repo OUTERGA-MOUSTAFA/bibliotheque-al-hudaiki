@@ -76,7 +76,7 @@ class CloudinaryCleanupTest extends TestCase
 
         $this->post("/api/admin/books/{$book->id}", [
             '_method' => 'PUT',
-            'image' => UploadedFile::fake()->image('nouvelle.jpg'),
+            'image' => UploadedFile::fake()->image('nouvelle.jpg', 600, 800),
         ], ['Accept' => 'application/json'])->assertOk();
 
         $this->assertSame(['al-hudaiki/books/ancienne'], $this->effaces);

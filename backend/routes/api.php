@@ -12,6 +12,8 @@ use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\ReviewController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\HeroController;
+use App\Http\Controllers\Api\LoanRequestController;
+use App\Http\Controllers\Api\AiChatController;
 
 Route::get('/health', fn() => response()->json(['status' => 'ok', 'time' => now()]));
 
@@ -56,6 +58,18 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/my-loans', [LoanController::class, 'myLoans']);
     Route::post('/loans', [LoanController::class, 'store']);
 
+    // Demandes d'emprunt (assistant IA) : validées par l'admin
+    Route::get('/my-loan-requests', [LoanRequestController::class, 'mine']);
+    Route::post('/loan-requests', [LoanRequestController::class, 'store'])->middleware('throttle:ai');
+    Route::post('/loan-requests/{loanRequest}/cancel', [LoanRequestController::class, 'cancel']);
+
+    // Assistant IA
+    Route::get('/assistant/status', [AiChatController::class, 'status']);
+    Route::get('/assistant/conversation', [AiChatController::class, 'conversation']);
+    Route::delete('/assistant/conversation', [AiChatController::class, 'reset']);
+    Route::patch('/assistant/messages/{aiMessage}/done', [AiChatController::class, 'markDone']);
+    Route::post('/assistant/chat', [AiChatController::class, 'chat'])->middleware('throttle:ai');
+
     // Avis
     Route::get('/my-reviews', [ReviewController::class, 'mine']);
     Route::post('/books/{book}/reviews', [ReviewController::class, 'store']);
@@ -81,6 +95,11 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::get('/loans', [LoanController::class, 'index']);
     Route::post('/loans/{loan}/return', [LoanController::class, 'returnBook']);
     Route::delete('/loans/{loan}', [LoanController::class, 'destroy']);
+
+    // Demandes d'emprunt faites via l'assistant
+    Route::get('/loan-requests', [LoanRequestController::class, 'index']);
+    Route::post('/loan-requests/{loanRequest}/approve', [LoanRequestController::class, 'approve']);
+    Route::post('/loan-requests/{loanRequest}/reject', [LoanRequestController::class, 'reject']);
 
     // Utilisateurs
     Route::get('/users', [AdminController::class, 'users']);

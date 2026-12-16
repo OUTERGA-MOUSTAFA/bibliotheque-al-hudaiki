@@ -242,7 +242,7 @@ export default function AdminBooksPage() {
                 <label className="cursor-pointer bg-stone-50 hover:bg-stone-100 border-2 border-stone-200 border-dashed rounded-xl p-6 flex flex-col items-center justify-center w-full transition mt-1">
                   <ImageIcon className="text-stone-400 mb-2" size={28} />
                   <span className="text-sm font-medium text-stone-600">{imageFile ? imageFile.name : t('click_upload')}</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { if (e.target.files?.[0]) setImageFile(e.target.files[0]); }} />
+                  <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { if (e.target.files?.[0]) setImageFile(e.target.files[0]); }} />
                 </label>
                 <p className="text-xs text-stone-500">{t('cover_hint')}</p>
               </div>

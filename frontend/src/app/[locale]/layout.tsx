@@ -8,6 +8,7 @@ import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import '../globals.css';
 import { Toaster } from '@/components/ui/sonner';
+import AiAssistant from '@/components/ai/AiAssistant';
 
 // Titres : Reem Kufi, un kufi géométrique (angles et losanges proches des motifs amazighs),
 // dessiné pour l'arabe ET le latin : la même voix dans les deux langues.
@@ -68,6 +69,8 @@ export default async function LocaleLayout({
             <Header />
             <main className="min-h-[calc(100vh-4rem)]">{children}</main>
             <Footer />
+            {/* Assistant IA : visible seulement pour un utilisateur connecté, si l'API l'a activé */}
+            <AiAssistant />
           </Providers>
         </NextIntlClientProvider>
         <Toaster position="top-center" richColors />

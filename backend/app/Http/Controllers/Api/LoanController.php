@@ -4,15 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\Book;
 use App\Models\Loan;
+use App\Services\LoanService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 
 class LoanController extends Controller
 {
-    // Nombre maximum de livres empruntés en même temps par un lecteur
-    private const MAX_PRETS_SIMULTANES = 3;
-
     // Mes emprunts (lecteur)
     public function myLoans(Request $request)
     {
@@ -36,72 +34,17 @@ class LoanController extends Controller
         return response()->json(['data' => $loans]);
     }
 
-    // Emprunt par le lecteur connecté
-    public function store(Request $request)
+    // Emprunt par le lecteur connecté (règles et verrous : voir LoanService)
+    public function store(Request $request, LoanService $loans)
     {
         $validated = $request->validate([
             'book_id' => 'required|integer|exists:books,id',
             'borrow_duration' => 'required|integer|min:1',
         ]);
 
-        return DB::transaction(function () use ($validated, $request) {
-            // Le lecteur est verrouillé lui aussi : deux demandes envoyées en même temps ne peuvent
-            // pas dépasser ensemble la limite d'emprunts, ni emprunter deux fois le même livre
-            $user = $request->user()->newQuery()->lockForUpdate()->findOrFail($request->user()->id);
-            $book = Book::lockForUpdate()->findOrFail($validated['book_id']);
+        $loan = $loans->emprunter($request->user()->id, $validated['book_id'], $validated['borrow_duration']);
 
-            if ($user->statut !== 'actif') {
-                abort(403, __("Votre compte est archivé."));
-            }
-
-            if ($book->statut === 'archive') {
-                abort(422, __("Ce livre n'est plus disponible."));
-            }
-
-            // 🛡️ Restriction d'âge
-            if ($book->age_restriction && $user->age < $book->age_restriction) {
-                abort(403, __("Vous n'avez pas l'âge requis pour emprunter ce livre."));
-            }
-
-            if ($book->stock < 1) {
-                abort(422, __("Livre indisponible."));
-            }
-
-            $enCours = $user->loans()->enCours();
-
-            if ((clone $enCours)->where('book_id', $book->id)->exists()) {
-                abort(422, __("Vous avez déjà emprunté ce livre."));
-            }
-
-            if ((clone $enCours)->whereDate('date_retour_prevue', '<', today())->exists()) {
-                abort(422, __("Vous avez un livre en retard. Merci de le rendre avant un nouvel emprunt."));
-            }
-
-            if ($enCours->count() >= self::MAX_PRETS_SIMULTANES) {
-                abort(422, __('Vous avez atteint le maximum de :max emprunts en cours.', ['max' => self::MAX_PRETS_SIMULTANES]));
-            }
-
-            // 📅 Durée choisie par le lecteur, plafonnée par la limite fixée par l'admin
-            $maxJours = $book->max_borrow_days ?? 14;
-            if ($validated['borrow_duration'] > $maxJours) {
-                abort(422, __('La durée maximale pour ce livre est de :max jours.', ['max' => $maxJours]));
-            }
-
-            $loan = Loan::create([
-                'book_id' => $book->id,
-                'user_id' => $user->id,
-                'date_pret' => today(),
-                'date_retour_prevue' => today()->addDays($validated['borrow_duration']),
-            ]);
-
-            $book->decrement('stock');
-            $book->increment('nb_emprunts');
-            if ($book->stock <= 0) {
-                $book->update(['statut' => 'emprunte']);
-            }
-
-            return response()->json($loan->load('book'), 201);
-        });
+        return response()->json($loan->load('book'), 201);
     }
 
     // Admin : liste des prêts en cours

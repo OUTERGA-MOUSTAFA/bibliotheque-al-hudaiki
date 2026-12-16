@@ -79,6 +79,16 @@ class User extends Authenticatable implements HasLocalePreference
     {
         return $this->hasMany(Loan::class);
     }
+
+    public function loanRequests()
+    {
+        return $this->hasMany(LoanRequest::class);
+    }
+
+    public function aiConversation()
+    {
+        return $this->hasOne(AiConversation::class);
+    }
     public function reviews()
     {
         return $this->hasMany(Review::class);

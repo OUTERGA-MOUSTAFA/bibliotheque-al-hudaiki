@@ -73,5 +73,14 @@
     "Vous n'avez pas l'âge requis pour emprunter ce livre.": "لم تبلغ السن المطلوبة لاستعارة هذا الكتاب.",
     "Vous ne pouvez pas effectuer cette action sur votre propre compte.": "لا يمكنك القيام بهذا الإجراء على حسابك الخاص.",
     "Whoops!": "عذراً!",
-    "Trop de tentatives. Réessayez dans :minutes minutes.": "محاولات كثيرة. أعد المحاولة بعد :minutes دقيقة."
+    "Trop de tentatives. Réessayez dans :minutes minutes.": "محاولات كثيرة. أعد المحاولة بعد :minutes دقيقة.",
+    "Vous avez déjà une demande en attente pour ce livre.": "لديك بالفعل طلب قيد الانتظار لهذا الكتاب.",
+    "Cette demande a déjà été traitée.": "تمت معالجة هذا الطلب مسبقاً.",
+    "Demande envoyée. L'administrateur va la confirmer.": "تم إرسال الطلب. سيؤكده المسؤول قريباً.",
+    "Demande annulée": "تم إلغاء الطلب",
+    "Demande approuvée": "تمت الموافقة على الطلب",
+    "Demande refusée": "تم رفض الطلب",
+    "L'assistant n'est pas disponible pour le moment.": "المساعد غير متاح حالياً.",
+    "Je n'ai pas compris le message vocal. Réessayez en parlant plus près du micro.": "لم أفهم الرسالة الصوتية. حاول مرة أخرى بالتحدث قرب الميكروفون.",
+    "Ce fichier n'est pas un enregistrement audio.": "هذا الملف ليس تسجيلاً صوتياً."
 }
