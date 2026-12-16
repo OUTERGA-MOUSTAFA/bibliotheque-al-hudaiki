@@ -103,7 +103,11 @@ RUN echo 'php artisan storage:link' >> /usr/local/bin/start.sh
 # Met la base Neon à jour (colonnes « lu », avis…). En cas d'échec, message dans les logs sans bloquer le site
 RUN echo 'php artisan migrate --force || echo "migrate a échoué : vérifiez les variables DB_* dans Railway"' >> /usr/local/bin/start.sh
 # Assistant IA : indexe en arrière-plan les livres nouveaux ou modifiés (sans clé Gemini : ne fait rien)
-RUN echo '(php artisan ai:index-books || echo "ai:index-books a échoué : l assistant cherchera par mots-clés") &' >> /usr/local/bin/start.sh
+# Les commandes artisan ci-dessus tournent en root : on rend storage/ à Apache (www-data),
+# sinon un dossier de cache créé par root bloque toutes les requêtes (erreur 500 « fopen … cache/data »)
+RUN echo 'chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache' >> /usr/local/bin/start.sh
+# Indexation lancée en www-data (même propriétaire que les fichiers de cache d'Apache)
+RUN echo '(su -s /bin/bash www-data -c "php artisan ai:index-books" || echo "ai:index-books a échoué : l assistant cherchera par mots-clés") &' >> /usr/local/bin/start.sh
 RUN echo 'exec apache2-foreground' >> /usr/local/bin/start.sh
 RUN chmod +x /usr/local/bin/start.sh
 
