@@ -36,7 +36,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:18
+        # Image officielle PostgreSQL + extension pgvector (recherche par le sens de l'assistant IA, comme sur Neon)
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci

@@ -217,6 +217,10 @@ class AiAssistantTest extends TestCase
 
     public function test_le_rag_retrouve_un_livre_par_le_sens(): void
     {
+        // Base sans pgvector : la migration n'a pas créé la table, l'assistant cherche par mots-clés
+        if (! \Illuminate\Support\Facades\Schema::hasTable('book_embeddings')) {
+            $this->markTestSkipped('pgvector absent de la base de test');
+        }
         $this->fakeGemini([]);
         $maroc = Book::factory()->create(['titre' => 'Histoire du Maroc', 'description' => 'Des Almoravides à nos jours.']);
         Book::factory()->create(['titre' => 'Le vieil homme et la mer', 'description' => 'Un pêcheur et l\'océan.']);
