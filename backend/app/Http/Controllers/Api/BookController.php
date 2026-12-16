@@ -11,6 +11,10 @@ use App\Services\ImageUploader;
 
 class BookController extends Controller
 {
+    // Couverture : vraie image (contenu vérifié, pas seulement l'extension), formats web courants,
+    // 5 Mo maximum, dimensions raisonnables (une image géante ou minuscule est refusée).
+    // Le SVG est exclu : il peut contenir du script.
+    private const REGLE_IMAGE = 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120|dimensions:min_width=100,min_height=100,max_width=8000,max_height=8000';
 
     // Public : les livres archivés ne sont jamais visibles
     public function index(Request $request)
@@ -73,7 +77,7 @@ class BookController extends Controller
             'max_borrow_days' => 'required|integer|min:1|max:365',
             'age_restriction' => 'nullable|integer|min:0|max:120',
             'categorie_id' => 'nullable|exists:categories,id',
-            'image' => 'nullable|image|max:5120',
+            'image' => self::REGLE_IMAGE,
         ]);
 
         $validated['slug'] = $this->slugUnique($validated['titre']);
@@ -83,7 +87,7 @@ class BookController extends Controller
             ? $this->uploadImage($request->file('image'))
             : Book::IMAGE_PAR_DEFAUT;
 
-        $book = Book::create($validated);
+        $book = $this->enregistrerAvecImage($validated, fn() => Book::create($validated));
 
         return response()->json($book->load('categorie'), 201);
     }
@@ -101,7 +105,7 @@ class BookController extends Controller
             'max_borrow_days' => 'sometimes|integer|min:1|max:365',
             'age_restriction' => 'nullable|integer|min:0|max:120',
             'categorie_id' => 'nullable|exists:categories,id',
-            'image' => 'nullable|image|max:5120',
+            'image' => self::REGLE_IMAGE,
         ]);
 
         if (isset($validated['titre']) && $validated['titre'] !== $book->titre) {
@@ -119,7 +123,7 @@ class BookController extends Controller
             $validated['statut'] = $validated['stock'] > 0 ? 'disponible' : 'emprunte';
         }
 
-        $book->update($validated);
+        $this->enregistrerAvecImage($validated, fn() => $book->update($validated));
 
         return response()->json($book->load('categorie'));
     }
@@ -202,6 +206,21 @@ class BookController extends Controller
         }
 
         return $slug;
+    }
+
+    // Si l'enregistrement échoue après l'envoi de la nouvelle image, elle est effacée de Cloudinary
+    // (sinon elle y resterait sans être utilisée). L'ancienne image, elle, n'est effacée
+    // qu'une fois le livre réellement mis à jour (voir LibereImageCloudinary).
+    private function enregistrerAvecImage(array $validated, callable $enregistrer): mixed
+    {
+        try {
+            return $enregistrer();
+        } catch (\Throwable $e) {
+            if (isset($validated['image']) && $validated['image'] !== Book::IMAGE_PAR_DEFAUT) {
+                app(ImageUploader::class)->supprimerSiInutilisee($validated['image']);
+            }
+            throw $e;
+        }
     }
 
     private function uploadImage(UploadedFile $file): string

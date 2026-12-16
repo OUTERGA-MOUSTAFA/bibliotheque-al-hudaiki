@@ -1,0 +1,161 @@
+<?php
+
+namespace App\Services\Ai;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+// Appels REST à l'API Gemini (aucun SDK : le client HTTP de Laravel suffit et se teste avec Http::fake).
+// La clé part dans l'en-tête x-goog-api-key, jamais dans l'URL (elle finirait dans les logs).
+class GeminiClient
+{
+    // Génération de texte, avec outils (function calling) et/ou sortie JSON imposée.
+    // $contents : historique au format Gemini [['role' => 'user'|'model', 'parts' => [...]], ...]
+    public function generate(string $model, array $contents, ?string $system = null, array $tools = [], array $config = []): array
+    {
+        $body = array_filter([
+            'systemInstruction' => $system ? ['parts' => [['text' => $system]]] : null,
+            'contents' => $contents,
+            'tools' => $tools ? [['functionDeclarations' => $tools]] : null,
+            'generationConfig' => $config ?: null,
+            // Les filtres de sécurité par défaut de Google restent actifs
+        ]);
+
+        try {
+            $response = $this->post("models/{$model}:generateContent", $body);
+        } catch (ModeleIntrouvable $e) {
+            // Modèle retiré ou non ouvert à ce projet (fréquent avec les nouvelles clés « AQ. ») :
+            // on bascule sur l'alias « latest » de Google plutôt que de casser l'assistant
+            $secours = config('ai.gemini.fallback_model');
+            if (! $secours || $secours === $model) {
+                throw $e;
+            }
+            Log::warning("Gemini : modèle {$model} indisponible, bascule sur {$secours}");
+            $response = $this->post("models/{$secours}:generateContent", $body);
+        }
+
+        $candidate = $response['candidates'][0] ?? null;
+        if (! $candidate || empty($candidate['content']['parts'])) {
+            // Réponse bloquée (sécurité) ou vide : contenu vide plutôt qu'une erreur
+            return ['role' => 'model', 'parts' => []];
+        }
+
+        return $candidate['content'];
+    }
+
+    // Message vocal → texte, dans la langue et l'écriture d'origine (darija comprise).
+    // L'audio est envoyé une seule fois à Gemini et n'est jamais stocké.
+    public function transcrire(string $audio, string $mime): string
+    {
+        $contenu = $this->generate(
+            config('ai.gemini.transcribe_model'),
+            [['role' => 'user', 'parts' => [
+                ['inlineData' => ['mimeType' => $mime, 'data' => base64_encode($audio)]],
+                ['text' => 'Transcribe this voice message exactly as spoken. Keep the original language: '
+                    . 'Moroccan Darija and Arabic in Arabic script, French in Latin script, mixed if the speaker mixes. '
+                    . 'Do not translate, do not answer, do not add anything. If nothing intelligible is said, return an empty text.'],
+            ]]],
+            config: ['temperature' => 0],
+        );
+
+        return trim(collect($contenu['parts'] ?? [])->filter(fn($p) => isset($p['text']) && empty($p['thought']))->pluck('text')->implode(''));
+    }
+
+    // Modèles disponibles pour cette clé (commande ai:check)
+    public function modeles(): array
+    {
+        return collect($this->get('models?pageSize=200')['models'] ?? [])
+            ->map(fn($m) => [
+                'name' => str_replace('models/', '', $m['name'] ?? ''),
+                'methods' => $m['supportedGenerationMethods'] ?? [],
+            ])->all();
+    }
+
+    // Texte → vecteur. $type : RETRIEVAL_DOCUMENT (livres indexés) ou RETRIEVAL_QUERY (question du lecteur)
+    public function embed(string $text, string $type = 'RETRIEVAL_QUERY'): array
+    {
+        return $this->embedMany([['text' => $text]], $type)[0] ?? [];
+    }
+
+    // Plusieurs textes en un seul appel (indexation du catalogue)
+    public function embedMany(array $items, string $type = 'RETRIEVAL_DOCUMENT'): array
+    {
+        $model = config('ai.gemini.embedding_model');
+        $requests = array_map(fn(array $item) => array_filter([
+            'model' => "models/{$model}",
+            'content' => ['parts' => [['text' => $item['text']]]],
+            'taskType' => $type,
+            'title' => $type === 'RETRIEVAL_DOCUMENT' ? ($item['title'] ?? null) : null,
+            'outputDimensionality' => config('ai.embedding_dimensions'),
+        ]), $items);
+
+        $response = $this->post("models/{$model}:batchEmbedContents", ['requests' => $requests]);
+
+        return array_map(
+            fn(array $e) => $this->normaliser($e['values'] ?? []),
+            $response['embeddings'] ?? []
+        );
+    }
+
+    // Les vecteurs réduits (768 au lieu de 3072) doivent être normalisés pour que
+    // la similarité cosinus reste fiable
+    private function normaliser(array $v): array
+    {
+        $norme = sqrt(array_sum(array_map(fn($x) => $x * $x, $v)));
+
+        return $norme > 0 ? array_map(fn($x) => $x / $norme, $v) : $v;
+    }
+
+    private function post(string $path, array $body): array
+    {
+        return $this->envoyer('post', $path, $body);
+    }
+
+    private function get(string $path): array
+    {
+        return $this->envoyer('get', $path);
+    }
+
+    private function envoyer(string $methode, string $path, array $body = []): array
+    {
+        $key = config('ai.gemini.api_key');
+        if (! $key) {
+            throw new RuntimeException('GEMINI_API_KEY manquante');
+        }
+
+        try {
+            $url = rtrim(config('ai.gemini.base_url'), '/') . '/' . $path;
+            $reponse = $methode === 'get' ? $this->http($key)->get($url) : $this->http($key)->post($url, $body);
+
+            return $reponse->throw()->json() ?? [];
+        } catch (RequestException $e) {
+            if ($e->response->status() === 404 && str_starts_with($path, 'models/')) {
+                throw new ModeleIntrouvable('Modèle Gemini introuvable : ' . strtok($path, ':'), previous: $e);
+            }
+            // On ne garde que le statut et le message (le corps peut contenir la question de l'utilisateur)
+            Log::warning('Gemini : requête refusée', [
+                'path' => $path,
+                'status' => $e->response->status(),
+                'error' => $e->response->json('error.message'),
+            ]);
+            throw new RuntimeException('Gemini a refusé la requête (' . $e->response->status() . ')', previous: $e);
+        } catch (ConnectionException $e) {
+            Log::warning('Gemini : injoignable', ['path' => $path, 'error' => $e->getMessage()]);
+            throw new RuntimeException('Gemini est injoignable', previous: $e);
+        }
+    }
+
+    private function http(string $key): PendingRequest
+    {
+        return Http::withHeaders(['x-goog-api-key' => $key])
+            ->acceptJson()
+            ->timeout(config('ai.gemini.timeout'))
+            ->connectTimeout(5)
+            // Nouvelle tentative seulement si Google est surchargé (429 / 5xx), puis on abandonne
+            ->retry(2, 800, fn($e) => $e instanceof RequestException && in_array($e->response->status(), [429, 500, 503], true), throw: false);
+    }
+}

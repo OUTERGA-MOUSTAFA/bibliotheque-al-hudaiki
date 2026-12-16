@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LibereImageCloudinary;
+use App\Services\Ai\BookIndexer;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -20,8 +21,18 @@ class Book extends Model
         return 'image';
     }
 
+    // Champs qui décrivent le livre pour l'assistant IA : s'ils changent, le livre est réindexé
+    private const CHAMPS_INDEXES = ['titre', 'description', 'resume', 'langue', 'categorie_id', 'nombre_pages', 'themes', 'personnes', 'lieux', 'periodes'];
+
     protected static function booted(): void
     {
+        // Réindexation (RAG) après l'envoi de la réponse : l'admin n'attend pas Gemini
+        static::saved(function (Book $book) {
+            if (config('ai.enabled') && ($book->wasRecentlyCreated || $book->wasChanged(self::CHAMPS_INDEXES))) {
+                defer(fn() => app(BookIndexer::class)->indexer($book));
+            }
+        });
+
         // Livre supprimé (suppression douce, il reste lisible dans l'historique des prêts) :
         // il reprend la couverture par défaut, et ce changement d'image efface l'ancienne de Cloudinary
         static::deleted(function (Book $book) {
@@ -79,6 +90,10 @@ class Book extends Model
     public function favorites()
     {
         return $this->hasMany(Favorite::class);
+    }
+    public function loanRequests()
+    {
+        return $this->hasMany(LoanRequest::class);
     }
 
     public function scopeDisponible($q)

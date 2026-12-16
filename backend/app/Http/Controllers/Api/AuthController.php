@@ -277,6 +277,10 @@ class AuthController extends Controller
             'avis' => $user->reviews()->with('book:id,titre')->get()
                 ->map(fn($r) => ['livre' => $r->book?->titre, 'note' => $r->note, 'commentaire' => $r->commentaire]),
             'messages_contact' => ContactRequest::where('email', $user->email)->get(['sujet', 'message', 'created_at']),
+            'demandes_emprunt' => $user->loanRequests()->with('book:id,titre')->get()
+                ->map(fn($d) => ['livre' => $d->book?->titre, 'jours' => $d->borrow_days, 'statut' => $d->statut, 'date' => $d->created_at?->toIso8601String()]),
+            // Conversation avec l'assistant IA (texte seulement : l'audio n'est jamais conservé)
+            'assistant' => $user->aiConversation?->messages()->orderBy('id')->get(['role', 'content', 'vocal', 'created_at']) ?? [],
         ]);
     }
 

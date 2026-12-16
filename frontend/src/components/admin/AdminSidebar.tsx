@@ -2,7 +2,7 @@
 
 import { Link, usePathname } from '@/navigation';
 import { useTranslations } from 'next-intl';
-import { LayoutDashboard, BookOpen, Users, BookMarked, LogOut, Store, Archive, Handshake, Mail, Tags, LayoutTemplate } from 'lucide-react';
+import { LayoutDashboard, BookOpen, Users, BookMarked, LogOut, Store, Archive, Handshake, Mail, Tags, LayoutTemplate, Inbox } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 
 export default function AdminSidebar() {
@@ -18,6 +18,7 @@ export default function AdminSidebar() {
     { href: '/admin/books', label: t('books'), icon: BookOpen },
     { href: '/admin/categories', label: t('categories'), icon: Tags },
     { href: '/admin/loans', label: t('loans'), icon: BookMarked },
+    { href: '/admin/demandes', label: t('loan_requests'), icon: Inbox },
     { href: '/admin/users', label: t('users'), icon: Users },
     { href: '/admin/sponsors', label: t('sponsors'), icon: Handshake },
     { href: '/admin/contacts', label: t('messages'), icon: Mail },

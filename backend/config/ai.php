@@ -1,0 +1,37 @@
+<?php
+
+// Assistant IA de la bibliothèque (Google Gemini).
+// Sans GEMINI_API_KEY, l'assistant est désactivé proprement (l'API répond 503, le site fonctionne).
+return [
+    'enabled' => (bool) env('AI_ENABLED', true) && filled(env('GEMINI_API_KEY')),
+
+    'gemini' => [
+        'api_key' => env('GEMINI_API_KEY'),
+        'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
+        // Modèle de conversation : l'alias « latest » suit la dernière version Flash stable de Google
+        // Versions stables précises (recommandé par Google en production) ; si l'une n'est pas
+        // ouverte à votre clé, l'assistant bascule tout seul sur fallback_model
+        'chat_model' => env('AI_CHAT_MODEL', 'gemini-3.6-flash'),
+        // Modèle léger : analyse de la question (étape 1), résumé de la mémoire
+        'router_model' => env('AI_ROUTER_MODEL', 'gemini-3.5-flash-lite'),
+        // Transcription des messages vocaux
+        'transcribe_model' => env('AI_TRANSCRIBE_MODEL', env('AI_ROUTER_MODEL', 'gemini-3.5-flash-lite')),
+        'fallback_model' => env('AI_FALLBACK_MODEL', 'gemini-flash-latest'),
+        'embedding_model' => env('AI_EMBEDDING_MODEL', 'gemini-embedding-001'),
+        'timeout' => (int) env('AI_TIMEOUT', 30),
+    ],
+
+    // Taille des vecteurs stockés dans book_embeddings (pgvector). Changer cette valeur
+    // demande une nouvelle migration et une réindexation (php artisan ai:index-books --force).
+    'embedding_dimensions' => 768,
+
+    // Garde-fous
+    'max_message_length' => 1000,  // caractères par message
+    'max_history' => 12,           // derniers messages envoyés tels quels au modèle
+    'summarize_after' => 16,       // au-delà, les plus anciens sont résumés (mémoire longue)
+    'max_audio_kb' => 4096,        // message vocal : 4 Mo max (~2 min en opus)
+    'max_audio_seconds' => 90,
+    'max_tool_rounds' => 5,        // appels d'outils enchaînés par réponse
+    'retrieval_limit' => 6,        // livres injectés dans le contexte (RAG)
+    'min_similarity' => 0.55,      // similarité cosinus minimale pour qu'un livre soit jugé pertinent
+];

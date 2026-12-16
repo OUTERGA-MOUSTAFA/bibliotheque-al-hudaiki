@@ -159,3 +159,15 @@ export interface HeroData {
   reglages: HeroReglages;
   slides: HeroSlide[];
 }
+
+// Demande d'emprunt faite via l'assistant IA (validée par l'admin)
+export interface LoanRequest {
+  id: number;
+  statut: 'en_attente' | 'approuvee' | 'refusee' | 'annulee';
+  borrow_days: number;
+  motif_refus: string | null;
+  created_at: string;
+  decided_at: string | null;
+  book: { id: number; titre: string; slug: string; image?: string; stock: number; statut: string } | null;
+  lecteur?: { id: number; nom: string; prenom: string; photo?: string; telephone?: string } | null;
+}

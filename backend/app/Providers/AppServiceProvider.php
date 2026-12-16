@@ -53,6 +53,12 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(6)->by($request->ip());
         });
 
+        // Assistant IA : chaque message coûte un appel payant à Gemini → 15 par minute et 200 par jour par compte
+        RateLimiter::for('ai', fn(Request $request) => [
+            Limit::perMinute(15)->by('ai:' . ($request->user()?->id ?? $request->ip())),
+            Limit::perDay(200)->by('ai-day:' . ($request->user()?->id ?? $request->ip())),
+        ]);
+
         // Saisie du code de vérification du formulaire de contact (le code lui-même est limité à 5 essais)
         RateLimiter::for('contact-code', fn(Request $request) => Limit::perMinute(10)->by($request->ip()));
 

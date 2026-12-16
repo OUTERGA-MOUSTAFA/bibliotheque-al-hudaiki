@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useTranslations } from 'next-intl';
-import { X, Edit, Archive, Trash2, Save, Loader2, RotateCcw } from 'lucide-react';
+import { X, Edit, Archive, Trash2, Save, Loader2, RotateCcw, ImagePlus } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,20 @@ const toForm = (b: Book): EditForm => ({
 
 const numberOrNull = (v: string) => (v === '' ? null : Number(v));
 
+// Mêmes limites que l'API (BookController::REGLE_IMAGE) : l'admin est prévenu avant l'envoi
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+// Un fichier ne peut pas partir en JSON : avec une nouvelle couverture, la requête devient
+// multipart. PHP ne lit pas le multipart d'un PUT, d'où POST + _method=PUT (convention Laravel).
+function toFormData(form: EditForm, image: File): FormData {
+    const data = new FormData();
+    data.append('_method', 'PUT');
+    Object.entries(form).forEach(([key, value]) => data.append(key, value == null ? '' : String(value)));
+    data.append('image', image);
+    return data;
+}
+
 export default function BookDetailsModal({
     book,
     isOpen,
@@ -50,12 +64,44 @@ export default function BookDetailsModal({
     const [isEditing, setIsEditing] = useState(false);
     const [loading, setLoading] = useState(false);
     const [form, setForm] = useState<EditForm | null>(null);
+    const [imageFile, setImageFile] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(null);
+
+    // Aperçu local de la nouvelle couverture, libéré quand il change ou que la fenêtre se ferme
+    useEffect(() => {
+        if (!imageFile) return;
+        const url = URL.createObjectURL(imageFile);
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setImagePreview(url);
+        return () => {
+            URL.revokeObjectURL(url);
+            setImagePreview(null);
+        };
+    }, [imageFile]);
 
     if (!isOpen || !book) return null;
 
-    const close = () => {
+    const stopEditing = () => {
         setIsEditing(false);
+        setImageFile(null);
+    };
+
+    const close = () => {
+        stopEditing();
         onClose();
+    };
+
+    const pickImage = (file: File | undefined) => {
+        if (!file) return;
+        if (!IMAGE_TYPES.includes(file.type)) {
+            toast.error(t('image_invalid_type'));
+            return;
+        }
+        if (file.size > IMAGE_MAX_BYTES) {
+            toast.error(t('image_too_large'));
+            return;
+        }
+        setImageFile(file);
     };
 
     const run = async (action: () => Promise<unknown>, success: string, fallbackError: string) => {
@@ -63,7 +109,7 @@ export default function BookDetailsModal({
         try {
             await action();
             toast.success(success);
-            setIsEditing(false);
+            stopEditing();
             onRefresh();
             onClose();
         } catch (err) {
@@ -73,7 +119,13 @@ export default function BookDetailsModal({
         }
     };
 
-    const handleSave = () => form && run(() => api.put(`/admin/books/${book.id}`, form), t('book_updated'), t('save_error'));
+    const handleSave = () => form && run(
+        () => imageFile
+            ? api.post(`/admin/books/${book.id}`, toFormData(form, imageFile), { headers: { 'Content-Type': 'multipart/form-data' } })
+            : api.put(`/admin/books/${book.id}`, form),
+        t('book_updated'),
+        t('save_error'),
+    );
     const handleArchive = () => confirm(t('confirm_archive_book')) && run(() => api.post(`/admin/books/${book.id}/archive`), t('book_archived'), t('save_error'));
     const handleDelete = () => confirm(t('confirm_delete_book')) && run(() => api.delete(`/admin/books/${book.id}`), t('book_deleted'), t('delete_error'));
     const handleRestore = () => confirm(t('confirm_restore_book')) && run(() => api.post(`/admin/books/${book.id}/restore`), t('book_restored'), t('save_error'));
@@ -92,6 +144,36 @@ export default function BookDetailsModal({
                 <div className="p-6">
                     {isEditing && form ? (
                         <div className="space-y-4">
+                            <div className="flex items-center gap-4">
+                                <div className="w-24 aspect-[3/4] relative rounded-lg overflow-hidden bg-stone-100 shrink-0">
+                                    {imagePreview ? (
+                                        // Aperçu local (blob:) : next/image ne sait pas l'optimiser
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={imagePreview} alt="" className="object-cover w-full h-full" />
+                                    ) : book.image ? (
+                                        <Image src={book.image} alt={book.titre} fill sizes="96px" className="object-cover" />
+                                    ) : null}
+                                </div>
+                                <div className="space-y-2 min-w-0">
+                                    <span className="text-sm font-semibold block">{t('cover_image')}</span>
+                                    <label className="inline-flex items-center gap-2 cursor-pointer rounded-lg border border-stone-200 px-3 py-2 text-sm hover:bg-stone-50 focus-within:ring-2 focus-within:ring-brand-500">
+                                        <ImagePlus size={16} />
+                                        <span className="truncate max-w-56">{imageFile ? imageFile.name : t('change_image')}</span>
+                                        <input
+                                            type="file"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            className="sr-only"
+                                            onChange={(e) => { pickImage(e.target.files?.[0]); e.target.value = ''; }}
+                                        />
+                                    </label>
+                                    {imageFile && (
+                                        <button type="button" onClick={() => setImageFile(null)} className="block text-xs text-coral-600 hover:underline">
+                                            {t('keep_current_image')}
+                                        </button>
+                                    )}
+                                    <p className="text-xs text-stone-500">{t('image_formats_hint')}</p>
+                                </div>
+                            </div>
                             <div className="space-y-2">
                                 <label htmlFor="edit-titre" className="text-sm font-semibold">{t('book_title')}</label>
                                 <Input id="edit-titre" required value={form.titre} onChange={(e) => setForm({ ...form, titre: e.target.value })} />
@@ -124,7 +206,7 @@ export default function BookDetailsModal({
                             </div>
 
                             <div className="flex justify-end gap-2 pt-4">
-                                <Button variant="outline" onClick={() => setIsEditing(false)}>{t('cancel')}</Button>
+                                <Button variant="outline" onClick={stopEditing}>{t('cancel')}</Button>
                                 <Button onClick={handleSave} disabled={loading || !form.titre.trim()} className="bg-brand-600 text-white">
                                     {loading ? <Loader2 className="animate-spin" /> : <><Save size={16} className="me-2" /> {t('save')}</>}
                                 </Button>

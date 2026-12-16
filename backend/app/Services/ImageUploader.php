@@ -15,12 +15,26 @@ class ImageUploader
     // Dossier Cloudinary du site : on ne supprime jamais rien en dehors
     private const DOSSIER = 'al-hudaiki';
 
+    // Couvertures de livres : Cloudinary réduit l'image dès l'envoi (une photo de 6000 px devient
+    // ~1200 px) et la recompresse. Le stockage et chaque affichage pèsent ainsi beaucoup moins.
+    // Formats limités côté Cloudinary aussi : un fichier qui passerait la validation Laravel
+    // sans être une vraie image est refusé une seconde fois.
+    private const OPTIONS = [
+        'books' => [
+            'allowed_formats' => ['jpg', 'jpeg', 'png', 'webp'],
+            'transformation' => [['width' => 1200, 'height' => 1600, 'crop' => 'limit', 'quality' => 'auto:good']],
+        ],
+    ];
+
     // Envoie l'image sur Cloudinary et renvoie son URL https. Le détail d'une erreur reste dans les logs.
     public function upload(UploadedFile $file, string $folder): string
     {
         try {
             $this->configurer();
-            $upload = (new UploadApi())->upload($file->getRealPath(), ['folder' => self::DOSSIER . "/{$folder}"]);
+            $upload = (new UploadApi())->upload($file->getRealPath(), array_merge(
+                ['folder' => self::DOSSIER . "/{$folder}", 'resource_type' => 'image'],
+                self::OPTIONS[$folder] ?? [],
+            ));
 
             return $upload['secure_url'];
         } catch (\Throwable $e) {

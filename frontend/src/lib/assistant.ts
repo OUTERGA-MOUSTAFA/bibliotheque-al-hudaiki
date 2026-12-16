@@ -1,0 +1,96 @@
+import { api } from '@/lib/api';
+
+// Assistant IA : la conversation est gardée par l'API (mémoire par utilisateur), le navigateur
+// n'envoie que le nouveau message, tapé ou vocal.
+
+export interface AssistantBook {
+  id: number;
+  titre: string;
+  slug: string;
+  image?: string | null;
+  langue: string;
+  stock: number;
+  statut: 'disponible' | 'emprunte' | 'archive';
+  max_borrow_days: number;
+  categorie?: string | null;
+}
+
+export type AssistantAction =
+  | { type: 'navigate'; page: string; path: string }
+  | { type: 'confirm_request'; book_id: number; titre: string; image?: string | null; borrow_days: number; max_days: number }
+  | { type: 'request_created'; request_id: number; book_id: number; titre: string; borrow_days: number }
+  | {
+      type: 'review_request';
+      request_id: number;
+      lecteur: string | null;
+      titre: string | null;
+      image?: string | null;
+      borrow_days: number;
+      stock: number;
+      can_approve: boolean;
+      reason: string | null;
+    };
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  vocal?: boolean;
+  books?: AssistantBook[];
+  actions?: AssistantAction[];
+  // Boutons déjà utilisés (confirmé, approuvé…) : clé = index de l'action
+  done?: Record<string, 'ok' | 'rejected'>;
+  error?: boolean;
+  pending?: boolean; // message affiché avant la réponse du serveur
+}
+
+export interface AssistantReply {
+  reply: string;
+  intent: string;
+  books: AssistantBook[];
+  actions: AssistantAction[];
+  transcript: string | null;
+  messages: [ChatMessage, ChatMessage]; // la question et la réponse, telles qu'enregistrées
+}
+
+const TIMEOUT = 60_000;
+
+export async function sendToAssistant(message: string): Promise<AssistantReply> {
+  const { data } = await api.post<AssistantReply>('/assistant/chat', { message }, { timeout: TIMEOUT });
+  return data;
+}
+
+// Message vocal : l'API le transcrit (Gemini) puis répond comme à un message écrit
+export async function sendVoiceToAssistant(audio: Blob): Promise<AssistantReply> {
+  const extension = audio.type.includes('mp4') ? 'm4a' : audio.type.includes('ogg') ? 'ogg' : 'webm';
+  const data = new FormData();
+  data.append('audio', new File([audio], `message.${extension}`, { type: audio.type || 'audio/webm' }));
+  const res = await api.post<AssistantReply>('/assistant/chat', data, {
+    timeout: TIMEOUT,
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data;
+}
+
+export async function fetchConversation(): Promise<ChatMessage[]> {
+  const { data } = await api.get<{ messages: ChatMessage[] }>('/assistant/conversation');
+  return data.messages ?? [];
+}
+
+export async function resetConversation(): Promise<void> {
+  await api.delete('/assistant/conversation');
+}
+
+// Retient côté serveur qu'un bouton a été utilisé (il reste « fait » sur tous les appareils)
+export function markActionDone(messageId: string, index: number, result: 'ok' | 'rejected') {
+  return api.patch(`/assistant/messages/${messageId}/done`, { index, result }).catch(() => {});
+}
+
+export async function assistantEnabled(): Promise<boolean> {
+  try {
+    const { data } = await api.get<{ enabled: boolean }>('/assistant/status');
+    return data.enabled;
+  } catch {
+    return false;
+  }
+}
