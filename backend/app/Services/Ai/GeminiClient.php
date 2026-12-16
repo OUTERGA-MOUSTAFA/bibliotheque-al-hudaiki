@@ -15,7 +15,8 @@ class GeminiClient
 {
     // Génération de texte, avec outils (function calling) et/ou sortie JSON imposée.
     // $contents : historique au format Gemini [['role' => 'user'|'model', 'parts' => [...]], ...]
-    public function generate(string $model, array $contents, ?string $system = null, array $tools = [], array $config = []): array
+    // $timeout : délai max en secondes pour cet appel (sinon AI_TIMEOUT)
+    public function generate(string $model, array $contents, ?string $system = null, array $tools = [], array $config = [], ?int $timeout = null): array
     {
         // Gemini 3 « réfléchit » beaucoup par défaut, ce qui ralentit chaque réponse de plusieurs
         // secondes. Pour un assistant de bibliothèque, un raisonnement court suffit (AI_THINKING_LEVEL).
@@ -34,7 +35,7 @@ class GeminiClient
         $debut = microtime(true);
         try {
             try {
-                $response = $this->post("models/{$model}:generateContent", $body);
+                $response = $this->post("models/{$model}:generateContent", $body, $timeout);
             } catch (RuntimeException $e) {
                 // Réglage de réflexion refusé par ce modèle (400) : on réessaie sans lui
                 $refuse = $e->getPrevious() instanceof RequestException && $e->getPrevious()->response->status() === 400;
@@ -42,7 +43,7 @@ class GeminiClient
                     throw $e;
                 }
                 unset($body['generationConfig']['thinkingConfig']);
-                $response = $this->post("models/{$model}:generateContent", array_filter($body));
+                $response = $this->post("models/{$model}:generateContent", array_filter($body), $timeout);
             }
         } catch (ModeleIntrouvable $e) {
             // Modèle retiré ou non ouvert à ce projet (fréquent avec les nouvelles clés « AQ. ») :
@@ -52,11 +53,12 @@ class GeminiClient
                 throw $e;
             }
             Log::warning("Gemini : modèle {$model} indisponible, bascule sur {$secours}");
-            $response = $this->post("models/{$secours}:generateContent", $body);
+            $response = $this->post("models/{$secours}:generateContent", $body, $timeout);
         }
 
         // Durée de chaque appel dans les logs : pour voir quelle étape ralentit l'assistant
-        Log::info('Gemini generate', ['model' => $model, 'ms' => (int) ((microtime(true) - $debut) * 1000), 'tools' => count($tools)]);
+        // « role » plutôt que le nom du modèle : l'hébergeur masque les valeurs de ses variables dans les logs
+        Log::info('Gemini generate', ['role' => $this->role($model), 'ms' => (int) ((microtime(true) - $debut) * 1000), 'tools' => count($tools)]);
 
         $candidate = $response['candidates'][0] ?? null;
         if (! $candidate || empty($candidate['content']['parts'])) {
@@ -130,9 +132,20 @@ class GeminiClient
         return $norme > 0 ? array_map(fn($x) => $x / $norme, $v) : $v;
     }
 
-    private function post(string $path, array $body): array
+    private function post(string $path, array $body, ?int $timeout = null): array
     {
-        return $this->envoyer('post', $path, $body);
+        return $this->envoyer('post', $path, $body, $timeout);
+    }
+
+    // chat / router / transcribe / fallback… (nom de la clé de config qui désigne ce modèle)
+    private function role(string $model): string
+    {
+        foreach (['chat_model' => 'chat', 'router_model' => 'router', 'transcribe_model' => 'transcribe', 'fallback_model' => 'fallback'] as $cle => $role) {
+            if (config("ai.gemini.{$cle}") === $model) {
+                return $role;
+            }
+        }
+        return 'autre';
     }
 
     private function get(string $path): array
@@ -140,7 +153,7 @@ class GeminiClient
         return $this->envoyer('get', $path);
     }
 
-    private function envoyer(string $methode, string $path, array $body = []): array
+    private function envoyer(string $methode, string $path, array $body = [], ?int $timeout = null): array
     {
         $key = config('ai.gemini.api_key');
         if (! $key) {
@@ -149,7 +162,8 @@ class GeminiClient
 
         try {
             $url = rtrim(config('ai.gemini.base_url'), '/') . '/' . $path;
-            $reponse = $methode === 'get' ? $this->http($key)->get($url) : $this->http($key)->post($url, $body);
+            $client = $this->http($key, $timeout);
+            $reponse = $methode === 'get' ? $client->get($url) : $client->post($url, $body);
 
             return $reponse->throw()->json() ?? [];
         } catch (RequestException $e) {
@@ -169,11 +183,11 @@ class GeminiClient
         }
     }
 
-    private function http(string $key): PendingRequest
+    private function http(string $key, ?int $timeout = null): PendingRequest
     {
         return Http::withHeaders(['x-goog-api-key' => $key])
             ->acceptJson()
-            ->timeout(config('ai.gemini.timeout'))
+            ->timeout($timeout ?? config('ai.gemini.timeout'))
             ->connectTimeout(5)
             // Nouvelle tentative seulement si Google est surchargé (429 / 5xx), puis on abandonne
             ->retry(2, 800, fn($e) => $e instanceof RequestException && in_array($e->response->status(), [429, 500, 503], true), throw: false);

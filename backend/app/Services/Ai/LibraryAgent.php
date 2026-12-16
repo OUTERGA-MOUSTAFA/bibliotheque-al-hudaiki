@@ -68,6 +68,7 @@ class LibraryAgent
             $memoire,
         );
 
+        // Gemini kayjaweb, w ila 7taj kay3iyet 3la "outils".
         $texte = $this->boucleOutils($contenus, $systeme, $outils, avecOutils: ! in_array($analyse['intent'], self::SANS_OUTILS, true));
 
         $reponse = [
@@ -84,6 +85,7 @@ class LibraryAgent
         return $reponse + ['messages' => [$question->pourInterface(), $assistant->pourInterface()]];
     }
 
+    //kayfhem chno bgha l-utilisateur (intention, lugha, recherche).
     private function analyser(array $contenus, string $memoire, bool $admin, string $locale): array
     {
         $parDefaut = [
@@ -100,7 +102,7 @@ class LibraryAgent
                 ->map(fn($c) => ($c['role'] === 'user' ? 'User' : 'Assistant') . ': ' . ($c['parts'][0]['text'] ?? ''))
                 ->implode("\n");
 
-            $contenu = $this->gemini->generate(
+            $contenu = $this->gemini->generate(// kayjib les livres li 3ndhom 3la9a b sual (RAG).
                 config('ai.gemini.router_model'),
                 [['role' => 'user', 'parts' => [['text' => "MEMORY:\n{$memoire}\n\nConversation:\n{$resume}\n\nAnalyze the LAST user message."]]]],
                 Prompts::routeur($admin),
@@ -109,6 +111,7 @@ class LibraryAgent
                     'responseMimeType' => 'application/json',
                     'responseSchema' => Prompts::schemaRouteur(),
                 ],
+                timeout: (int) config('ai.router_timeout', 12),
             );
 
             $json = json_decode($this->texte($contenu), true);
@@ -144,16 +147,26 @@ class LibraryAgent
     {
         $declarations = $avecOutils ? $outils->declarations() : [];
         $max = (int) config('ai.max_tool_rounds', 5);
+        $debut = $conversation;
+        $resultats = [];
 
         for ($tour = 0; $tour <= $max; $tour++) {
             // Au dernier tour, plus d'outils : le modèle doit conclure
-            $contenu = $this->gemini->generate(
-                config('ai.gemini.chat_model'),
-                $conversation,
-                $systeme,
-                $tour < $max ? $declarations : [],
-                ['temperature' => 0.4, 'maxOutputTokens' => 1024],
-            );
+            try {
+                $contenu = $this->gemini->generate(
+                    config('ai.gemini.chat_model'),
+                    $conversation,
+                    $systeme,
+                    $tour < $max ? $declarations : [],
+                    ['temperature' => 0.4, 'maxOutputTokens' => 1024],
+                    timeout: (int) config('ai.chat_timeout', 25),
+                );
+            } catch (\Throwable $e) {
+                // Modèle principal trop lent ou en panne : réponse de secours par le modèle léger,
+                // avec les résultats d'outils déjà obtenus, plutôt qu'un « assistant indisponible »
+                Log::warning('Assistant IA : modèle principal en échec, réponse de secours', ['tour' => $tour, 'error' => $e->getMessage()]);
+                return $this->reponseDeSecours($debut, $systeme, $resultats);
+            }
 
             $appels = array_values(array_filter($contenu['parts'] ?? [], fn($p) => isset($p['functionCall'])));
             if (! $appels) {
@@ -169,12 +182,33 @@ class LibraryAgent
                 $args = is_array($part['functionCall']['args'] ?? null) ? $part['functionCall']['args'] : [];
                 // Au-delà de 5 appels dans un même tour, on répond sans exécuter (garde-fou)
                 $resultat = $i < 5 ? $outils->executer($nom, $args) : ['error' => 'Too many tool calls at once'];
+                $resultats[] = ['tool' => $nom, 'args' => $args, 'result' => $resultat];
                 $reponses[] = ['functionResponse' => ['name' => $nom, 'response' => ['result' => $resultat]]];
             }
             $conversation[] = ['role' => 'user', 'parts' => $reponses];
         }
 
         return '';
+    }
+
+    // Réponse en un seul appel du modèle léger, sans outils : la conversation d'origine (texte seul,
+    // sans signatures propres au modèle principal) + les résultats d'outils déjà obtenus dans le prompt
+    private function reponseDeSecours(array $conversation, string $systeme, array $resultats): string
+    {
+        if ($resultats) {
+            $systeme .= "\n\n## TOOL RESULTS ALREADY OBTAINED FOR THIS MESSAGE (use them, tools are unavailable now)\n"
+                . json_encode($resultats, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        $contenu = $this->gemini->generate(
+            config('ai.gemini.router_model'),
+            $conversation,
+            $systeme,
+            config: ['temperature' => 0.4, 'maxOutputTokens' => 1024],
+            timeout: (int) config('ai.fallback_timeout', 20),
+        );
+
+        return $this->texte($contenu);
     }
 
     // Texte final, sans les parties « pensée » du modèle

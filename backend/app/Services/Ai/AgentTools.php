@@ -47,6 +47,7 @@ class AgentTools
         private string $intention = '',
     ) {}
 
+    // l-lista li kanwerriw l Gemini (chno y9der y3iyet 3lih).
     // Déclarations envoyées à Gemini (schéma OpenAPI)
     public function declarations(): array
     {
@@ -99,6 +100,7 @@ class AgentTools
         ]);
     }
 
+    // fin kaytnffed kol outil bhal search_books
     // Exécute un outil demandé par le modèle. Ne lève jamais d'erreur : renvoie un résultat lisible.
     public function executer(string $nom, array $args): array
     {

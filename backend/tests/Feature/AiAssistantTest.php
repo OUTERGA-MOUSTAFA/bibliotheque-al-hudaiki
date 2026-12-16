@@ -460,4 +460,34 @@ class AiAssistantTest extends TestCase
         $this->assertStringContainsString('"Hudaigy"', $prompt);
         $this->assertStringContainsString('حظيكي', $prompt);
     }
+
+    public function test_modele_principal_trop_lent_le_modele_leger_repond_avec_les_resultats_d_outils(): void
+    {
+        $book = Book::factory()->create(['titre' => 'Contes du Souss', 'stock' => 2]);
+        Sanctum::actingAs($this->lecteur());
+        $appelsChat = 0;
+        Http::fake(function (Request $request) use (&$appelsChat, $book) {
+            $this->envoyees[] = $request;
+            if (str_contains($request->url(), config('ai.gemini.chat_model') . ':')) {
+                // 1er tour : le modèle demande un outil ; 2e tour : il ne répond plus (délai dépassé)
+                return ++$appelsChat === 1
+                    ? Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => self::appel('check_availability', ['book_id' => $book->id])]]]])
+                    : Http::failedConnection();
+            }
+            $systeme = $request['systemInstruction']['parts'][0]['text'] ?? '';
+            if (str_contains($systeme, 'TOOL RESULTS ALREADY OBTAINED')) {
+                return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Contes du Souss : 2 exemplaires disponibles.']]]]]]);
+            }
+            return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => '{"intent":"book_details","language":"fr","only_available":false}']]]]]]);
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Contes du Souss est dispo ?'])
+            ->assertOk()
+            ->assertJsonPath('reply', 'Contes du Souss : 2 exemplaires disponibles.');
+
+        // Le secours a reçu le résultat de l'outil, et pas les signatures du modèle principal
+        $secours = collect($this->envoyees)->last();
+        $this->assertStringContainsString('"copies_available":2', $secours['systemInstruction']['parts'][0]['text']);
+        $this->assertStringNotContainsString('thoughtSignature', json_encode($secours['contents']));
+    }
 }

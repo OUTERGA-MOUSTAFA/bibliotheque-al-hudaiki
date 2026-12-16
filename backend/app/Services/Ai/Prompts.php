@@ -46,6 +46,7 @@ class Prompts
         ];
     }
 
+    // prompts engineering few-short
     public static function routeur(bool $admin): string
     {
         $role = $admin ? 'an ADMIN (librarian)' : 'a READER (library member)';
@@ -94,6 +95,7 @@ Conversation: (none) | Last: "Écris-moi un poème sur la mer"
 PROMPT;
     }
 
+    // prompts engineering: Chain-of-Thought
     public static function agent(User $user, bool $admin, string $langue, string $contexte, string $intention, string $memoire = ''): string
     {
         $nom = trim((string) $user->prenom);
