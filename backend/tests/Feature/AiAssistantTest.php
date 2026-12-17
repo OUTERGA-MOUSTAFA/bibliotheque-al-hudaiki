@@ -9,6 +9,7 @@ use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
 use App\Services\Ai\BookRetriever;
+use App\Services\Ai\Prompts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -524,5 +525,45 @@ class AiAssistantTest extends TestCase
         $this->assertStringNotContainsString('step by step', $prompt);
         $this->assertStringNotContainsString('Silent reasoning', $prompt);
         $this->assertStringContainsString('Examples of good behavior', $prompt);
+    }
+
+    public function test_un_appel_d_outil_ecrit_en_json_est_execute_et_jamais_affiche(): void
+    {
+        Sanctum::actingAs($this->lecteur());
+        $this->fakeGemini([
+            [['text' => "```json\n{\"name\": \"navigate\", \"page\": \"catalogue\"}\n```"]],
+            [['text' => 'Voici le catalogue 👇']],
+        ], ['intent' => 'navigate']);
+
+        $this->postJson('/api/assistant/chat', ['message' => '9ad liya ktab jdid'])
+            ->assertOk()
+            ->assertJsonPath('reply', 'Voici le catalogue 👇')
+            ->assertJsonPath('actions.0.type', 'navigate')
+            ->assertJsonPath('actions.0.page', 'catalogue');
+
+        // Le modèle a reçu le résultat de l'outil, et l'ancienne réponse JSON n'est pas reprise telle quelle
+        $dernier = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), config('ai.gemini.chat_model')))->last();
+        $contents = $dernier['contents'];
+        $this->assertStringContainsString('[Result of navigate', end($contents)['parts'][0]['text']);
+    }
+
+    public function test_un_json_d_outil_sans_suite_n_est_jamais_montre_au_lecteur(): void
+    {
+        Sanctum::actingAs($this->lecteur());
+        $json = "```json\n{\"name\": \"my_loans\", \"arguments\": {}}\n```";
+        $this->fakeGemini(array_fill(0, 10, [['text' => $json]]), ['intent' => 'my_account']);
+
+        $reponse = $this->postJson('/api/assistant/chat', ['message' => 'Mes emprunts ?'])->assertOk()->json('reply');
+        $this->assertStringNotContainsString('"name"', $reponse);
+
+        // L'historique renvoyé au modèle ne contient pas ce format
+        $this->assertSame('(no answer was given)', (new AiMessage(['role' => 'assistant', 'content' => $json]))->pourModele());
+    }
+
+    public function test_le_prompt_ne_montre_plus_d_appel_d_outil_en_json(): void
+    {
+        $prompt = Prompts::agent($this->lecteur(), false, 'fr', '[]', 'my_account', '');
+        $this->assertStringNotContainsString('→ tool call', $prompt);
+        $this->assertStringContainsString('ONLY through function calling', $prompt);
     }
 }

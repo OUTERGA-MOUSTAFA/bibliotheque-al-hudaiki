@@ -42,6 +42,12 @@ class AiMessage extends Model
             return $this->content;
         }
 
+        // Anciennes réponses ratées (appel d'outil écrit en JSON) : ne pas les montrer au modèle,
+        // sinon il recopie ce format
+        if (preg_match('/^\s*(?:```\s*json)?\s*\{\s*"(?:name|tool|function)"\s*:/i', $this->content)) {
+            return '(no answer was given)';
+        }
+
         $notes = [];
         if ($this->books) {
             $notes[] = 'Books shown (in order): ' . collect($this->books)
