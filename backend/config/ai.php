@@ -10,12 +10,14 @@ return [
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         // Versions stables précises (recommandé par Google en production) ; si l'une n'est pas
         // ouverte à votre clé, l'assistant bascule tout seul sur fallback_model
-        'chat_model' => env('AI_CHAT_MODEL', 'gemini-3.6-flash'),// model principale qui donne reponce
+        // Free tier de Google : gemini-3.5-flash-lite = 15 requêtes/min et 500/jour (3.6 Flash : 5/min et 20/jour,
+        // trop peu pour un site). Avec la facturation activée, gemini-3.6-flash ou 3.7-flash sont possibles.
+        'chat_model' => env('AI_CHAT_MODEL', 'gemini-3.5-flash-lite'),// model principale qui donne reponce
         // Modèle léger : analyse de la question (étape 1), résumé de la mémoire
         'router_model' => env('AI_ROUTER_MODEL', 'gemini-3.5-flash-lite'),//gemini-3.5-flash-lite dyale comprandre le question
         // Transcription des messages vocaux
         'transcribe_model' => env('AI_TRANSCRIBE_MODEL', env('AI_ROUTER_MODEL', 'gemini-3.5-flash-lite')),
-        'fallback_model' => env('AI_FALLBACK_MODEL', 'gemini-flash-latest'),
+        'fallback_model' => env('AI_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
         'embedding_model' => env('AI_EMBEDDING_MODEL', 'gemini-embedding-001'),
         'timeout' => (int) env('AI_TIMEOUT', 30),
     ],

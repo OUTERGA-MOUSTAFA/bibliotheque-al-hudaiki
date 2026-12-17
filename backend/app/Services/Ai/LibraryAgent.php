@@ -161,6 +161,8 @@ class LibraryAgent
                     ['temperature' => 0.4, 'maxOutputTokens' => 1024],
                     timeout: (int) config('ai.chat_timeout', 25),
                 );
+            } catch (QuotaDepasse $e) {
+                throw $e; // le modèle de secours partage souvent le même quota : inutile d'insister
             } catch (\Throwable $e) {
                 // Modèle principal trop lent ou en panne : réponse de secours par le modèle léger,
                 // avec les résultats d'outils déjà obtenus, plutôt qu'un « assistant indisponible »
@@ -183,7 +185,12 @@ class LibraryAgent
                 // Au-delà de 5 appels dans un même tour, on répond sans exécuter (garde-fou)
                 $resultat = $i < 5 ? $outils->executer($nom, $args) : ['error' => 'Too many tool calls at once'];
                 $resultats[] = ['tool' => $nom, 'args' => $args, 'result' => $resultat];
-                $reponses[] = ['functionResponse' => ['name' => $nom, 'response' => ['result' => $resultat]]];
+                // Gemini 3.6 vérifie strictement que chaque réponse reprend l'id (et le nom) de son appel
+                $reponses[] = ['functionResponse' => array_filter([
+                    'id' => $part['functionCall']['id'] ?? null,
+                    'name' => $nom,
+                    'response' => ['result' => $resultat],
+                ], fn($v) => $v !== null)];
             }
             $conversation[] = ['role' => 'user', 'parts' => $reponses];
         }

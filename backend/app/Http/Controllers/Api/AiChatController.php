@@ -6,6 +6,7 @@ use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Services\Ai\GeminiClient;
 use App\Services\Ai\LibraryAgent;
+use App\Services\Ai\QuotaDepasse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Log;
@@ -94,6 +95,8 @@ class AiChatController extends Controller
             }
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
             throw $e;
+        } catch (QuotaDepasse $e) {
+            abort(429, __("L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes."));
         } catch (\Throwable $e) {
             Log::warning('Assistant IA : transcription échouée', ['user_id' => $user->id, 'error' => $e->getMessage()]);
             abort(503, __("Le message vocal n'a pas pu être lu. Réessayez, ou écrivez votre question."));
@@ -105,6 +108,8 @@ class AiChatController extends Controller
 
         try {
             $reponse = $agent->repondre($user, $message, app()->getLocale(), $vocal);
+        } catch (QuotaDepasse $e) {
+            abort(429, __("L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes."));
         } catch (\Throwable $e) {
             Log::warning('Assistant IA en échec', ['user_id' => $user->id, 'error' => $e->getMessage()]);
             abort(503, __("L'assistant n'est pas disponible pour le moment."));

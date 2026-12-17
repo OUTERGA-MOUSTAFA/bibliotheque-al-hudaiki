@@ -167,6 +167,10 @@ class GeminiClient
 
             return $reponse->throw()->json() ?? [];
         } catch (RequestException $e) {
+            if ($e->response->status() === 429) {
+                Log::warning('Gemini : quota dépassé (429)', ['path' => $path, 'error' => $e->response->json('error.message')]);
+                throw new QuotaDepasse('Quota Gemini dépassé', previous: $e);
+            }
             if ($e->response->status() === 404 && str_starts_with($path, 'models/')) {
                 throw new ModeleIntrouvable('Modèle Gemini introuvable : ' . strtok($path, ':'), previous: $e);
             }
@@ -190,6 +194,7 @@ class GeminiClient
             ->timeout($timeout ?? config('ai.gemini.timeout'))
             ->connectTimeout(5)
             // Nouvelle tentative seulement si Google est surchargé (429 / 5xx), puis on abandonne
-            ->retry(2, 800, fn($e) => $e instanceof RequestException && in_array($e->response->status(), [429, 500, 503], true), throw: false);
+            // (pas sur 429 : quota dépassé, réessayer tout de suite ne sert à rien)
+            ->retry(2, 800, fn($e) => $e instanceof RequestException && in_array($e->response->status(), [500, 503], true), throw: false);
     }
 }

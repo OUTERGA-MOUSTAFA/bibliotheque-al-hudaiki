@@ -37,6 +37,14 @@ class AiAssistantTest extends TestCase
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'lecteur', 'guard_name' => 'web']);
         config(['ai.enabled' => true, 'ai.gemini.api_key' => 'cle-de-test']);
+        // Noms distincts pour que la simulation sache quelle étape appelle Gemini
+        // (en production, routeur et modèle principal peuvent être le même modèle)
+        config([
+            'ai.gemini.chat_model' => 'modele-principal-test',
+            'ai.gemini.router_model' => 'modele-leger-test',
+            'ai.gemini.transcribe_model' => 'modele-leger-test',
+            'ai.gemini.fallback_model' => 'modele-secours-test',
+        ]);
         $this->withoutDefer();
     }
 
@@ -97,7 +105,7 @@ class AiAssistantTest extends TestCase
 
     private static function appel(string $nom, array $args = []): array
     {
-        return [['functionCall' => ['name' => $nom, 'args' => (object) $args], 'thoughtSignature' => 'sig-' . $nom]];
+        return [['functionCall' => ['id' => 'appel-' . $nom, 'name' => $nom, 'args' => (object) $args], 'thoughtSignature' => 'sig-' . $nom]];
     }
 
     public function test_sans_cle_l_assistant_est_desactive(): void
@@ -147,6 +155,8 @@ class AiAssistantTest extends TestCase
         $contents = $suite['contents'];
         $this->assertSame('sig-propose_book_request', $contents[count($contents) - 2]['parts'][0]['thoughtSignature']);
         $this->assertSame('awaiting_user_confirmation', $contents[count($contents) - 1]['parts'][0]['functionResponse']['response']['result']['status']);
+        // La réponse reprend l'id de l'appel (exigé par Gemini 3.6)
+        $this->assertSame('appel-propose_book_request', $contents[count($contents) - 1]['parts'][0]['functionResponse']['id']);
     }
 
     public function test_un_livre_sans_stock_n_obtient_pas_de_bouton(): void
@@ -400,6 +410,7 @@ class AiAssistantTest extends TestCase
 
     public function test_un_modele_indisponible_bascule_sur_le_modele_de_secours(): void
     {
+        config(['ai.gemini.chat_model' => 'gemini-3.6-flash', 'ai.gemini.fallback_model' => 'gemini-flash-latest']);
         Sanctum::actingAs($this->lecteur());
         Http::fake(function (Request $request) {
             $this->envoyees[] = $request;
@@ -489,5 +500,29 @@ class AiAssistantTest extends TestCase
         $secours = collect($this->envoyees)->last();
         $this->assertStringContainsString('"copies_available":2', $secours['systemInstruction']['parts'][0]['text']);
         $this->assertStringNotContainsString('thoughtSignature', json_encode($secours['contents']));
+    }
+
+    public function test_quota_google_depasse_message_clair_sans_insister(): void
+    {
+        Sanctum::actingAs($this->lecteur());
+        Http::fake(function (Request $request) {
+            $this->envoyees[] = $request;
+            return Http::response(['error' => ['message' => 'Resource has been exhausted']], 429);
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Un livre sur le Maroc ?'])
+            ->assertStatus(429)
+            ->assertJsonPath('message', "L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes.");
+
+        // Pas de nouvelles tentatives en rafale : routeur (1) + modèle principal (1), rien de plus
+        $this->assertLessThanOrEqual(3, count($this->envoyees));
+    }
+
+    public function test_le_prompt_n_impose_plus_de_raisonnement_pas_a_pas(): void
+    {
+        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), false, 'fr', '', 'search_books');
+        $this->assertStringNotContainsString('step by step', $prompt);
+        $this->assertStringNotContainsString('Silent reasoning', $prompt);
+        $this->assertStringContainsString('Examples of good behavior', $prompt);
     }
 }
