@@ -2,9 +2,10 @@
 
 import { useAuth } from '@/hooks/useAuth';
 import { Link } from '@/navigation';
-import { User, Heart, BookMarked, Settings, LogOut } from 'lucide-react';
+import { Heart, BookMarked, Settings, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslations } from 'next-intl'; // 👈 Zidna hada
+import UserAvatar from '@/components/account/UserAvatar';
 
 export default function ProfileView() {
   const { user, logout } = useAuth();
@@ -12,16 +13,12 @@ export default function ProfileView() {
 
   if (!user) return null;
 
-  const initials = `${user.prenom?.[0] || ''}${user.nom?.[0] || ''}`.toUpperCase();
-
   return (
     <div className="mx-auto max-w-5xl px-4 py-12">
       {/* Header */}
       <div className="bg-white rounded-2xl shadow-soft border border-stone-200 p-8 mb-8">
         <div className="flex flex-col sm:flex-row items-center gap-6">
-          <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center text-white text-2xl font-bold shadow-brand-glow">
-            {initials || <User />}
-          </div>
+          <UserAvatar user={user} size={80} className="rounded-full shadow-brand-glow" />
           <div className="flex-1 text-center sm:text-start">
             <h1 className="text-2xl font-bold text-stone-900">
               {user.prenom} {user.nom}

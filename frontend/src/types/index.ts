@@ -1,3 +1,4 @@
+import type { UserPhoto } from '@/lib/auth';
 export interface Category {
   id: number;
   nom: string; // dans la langue de la requête
@@ -43,7 +44,7 @@ export interface Review {
   note: number;
   commentaire?: string;
   created_at: string;
-  user: { nom: string; prenom: string; photo?: string };
+  user: { nom: string; prenom: string; photo?: UserPhoto | null };
 }
 
 export interface Sponsor {
@@ -93,7 +94,7 @@ export interface AdminUser {
 
 export interface AdminLoan {
   id: number;
-  lecteur: { id: number; nom: string; prenom: string; photo?: string; telephone?: string } | null;
+  lecteur: { id: number; nom: string; prenom: string; photo?: UserPhoto | null; telephone?: string } | null;
   livre: { id: number; titre: string; image?: string } | null;
   date_pret: string;
   date_retour_prevue: string;
@@ -169,5 +170,5 @@ export interface LoanRequest {
   created_at: string;
   decided_at: string | null;
   book: { id: number; titre: string; slug: string; image?: string; stock: number; statut: string } | null;
-  lecteur?: { id: number; nom: string; prenom: string; photo?: string; telephone?: string } | null;
+  lecteur?: { id: number; nom: string; prenom: string; photo?: UserPhoto | null; telephone?: string } | null;
 }

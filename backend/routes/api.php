@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\PhotoController;
 use App\Http\Controllers\Api\BookController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\SponsorController;
@@ -41,6 +42,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
     Route::put('/profile', [AuthController::class, 'updateProfile']);
+    // Photo de profil : avatar du site, image envoyée (WebP), ou retour aux initiales
+    Route::put('/profile/photo/avatar', [PhotoController::class, 'avatar'])->middleware('throttle:20,1');
+    Route::post('/profile/photo', [PhotoController::class, 'upload'])->middleware('throttle:10,1');
+    Route::delete('/profile/photo', [PhotoController::class, 'destroy'])->middleware('throttle:20,1');
 
     // Loi 09-08 : droit d'accès et droit à l'effacement
     Route::get('/me/export', [AuthController::class, 'exportData']);

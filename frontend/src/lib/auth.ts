@@ -2,6 +2,13 @@
 
 import { api } from './api';
 
+// Photo de profil : avatar du site, image envoyée (WebP sur Cloudinary) ; null = initiales
+export interface UserPhoto {
+  type: 'avatar' | 'upload';
+  avatar?: string | null;
+  url?: string | null;
+}
+
 const TOKEN_KEY = 'auth_token';
 const USER_KEY = 'auth_user';
 
@@ -12,7 +19,7 @@ export interface AuthUser {
   email: string;
   statut: string;
   date_naissance?: string; // 👈 KHASS TKON HNA
-  photo?: string;
+  photo?: UserPhoto | null;
   telephone?: string;
   adresse?: string;
   etablissement?: string;

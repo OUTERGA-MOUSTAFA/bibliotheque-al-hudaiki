@@ -24,7 +24,6 @@ class User extends Authenticatable implements HasLocalePreference
         'cin',
         'numero_massar',
         'etablissement',
-        'photo',
         'email',
         'password',
         'statut',
@@ -96,5 +95,11 @@ class User extends Authenticatable implements HasLocalePreference
     public function favorites()
     {
         return $this->hasMany(Favorite::class);
+    }
+
+    // Photo de profil (avatar du site ou image envoyée) ; aucune ligne = initiales
+    public function photo(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(Photo::class);
     }
 }

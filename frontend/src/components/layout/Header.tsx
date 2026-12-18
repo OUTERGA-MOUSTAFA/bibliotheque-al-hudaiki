@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { Link, usePathname, useRouter } from '@/navigation';
 import { Menu, X, User as UserIcon, LogOut, ShieldCheck } from 'lucide-react';
+import UserAvatar from '@/components/account/UserAvatar';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import LibraryMark from '@/components/tafraout/LibraryMark';
@@ -89,7 +90,7 @@ export default function Header() {
                   </Link>
                 )}
                 <Link href="/compte" className="inline-flex items-center gap-2 h-9 px-4 rounded-full bg-white border border-stone-300 hover:border-brand-400 hover:text-brand-700 text-sm font-semibold text-stone-800 shadow-sm transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
-                  <UserIcon size={16} /> {user?.prenom}
+                  {user ? <UserAvatar user={user} size={24} /> : <UserIcon size={16} />} {user?.prenom}
                 </Link>
                 <Button size="sm" variant="ghost" onClick={logout} className="text-coral-600 hover:bg-coral-50 border border-transparent hover:border-coral-200 rounded-full" title={t('logout')} aria-label={t('logout')}>
                   <LogOut size={16} />

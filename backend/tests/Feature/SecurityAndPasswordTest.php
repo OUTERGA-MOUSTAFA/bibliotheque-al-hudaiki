@@ -60,12 +60,29 @@ class SecurityAndPasswordTest extends TestCase
 
     public function test_un_majeur_sans_cin_recoit_une_erreur_sur_le_champ_cin(): void
     {
+        config(['features.identite' => true]);
         $this->postJson('/api/register', [
             'nom' => 'Alaoui', 'prenom' => 'Omar', 'email' => 'omar@example.com',
             'password' => 'motdepasse1', 'password_confirmation' => 'motdepasse1',
             'date_naissance' => now()->subYears(30)->toDateString(), 'telephone' => '0600000000',
             'consentement' => true,
         ])->assertStatus(422)->assertJsonValidationErrors('cin');
+    }
+
+    public function test_cin_et_massar_desactives_ne_sont_ni_exiges_ni_enregistres(): void
+    {
+        config(['features.identite' => false]);
+        $this->postJson('/api/register', [
+            'nom' => 'Alaoui', 'prenom' => 'Omar', 'email' => 'omar2@example.com',
+            'password' => 'motdepasse1', 'password_confirmation' => 'motdepasse1',
+            'date_naissance' => now()->subYears(30)->toDateString(), 'telephone' => '0600000000',
+            'cin' => 'ZZ999999', 'numero_massar' => 'M123',
+            'consentement' => true,
+        ])->assertCreated()->assertJsonMissingPath('user.cin');
+
+        $user = User::where('email', 'omar2@example.com')->firstOrFail();
+        $this->assertNull($user->cin);
+        $this->assertNull($user->numero_massar);
     }
 
     // ───────────── Mot de passe oublié ─────────────
@@ -144,7 +161,8 @@ class SecurityAndPasswordTest extends TestCase
             'nom' => 'Sara', 'email' => 'sara@example.com', 'sujet' => 'Horaires', 'message' => 'Bonjour',
         ])->assertCreated()->json('token');
 
-        // Transmis à l'admin seulement après la vérification de l'adresse (voir ContactVerificationTest)
+        // Copie par e-mail à l'admin (option CONTACT_ADMIN_MAIL), seulement après la vérification de l'adresse
+        config(['mail.contact_admin_mail' => true]);
         $code = null;
         Mail::assertSent(\App\Mail\ContactVerificationMail::class, function ($m) use (&$code) {
             $code = $m->code;

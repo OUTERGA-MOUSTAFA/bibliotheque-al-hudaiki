@@ -50,7 +50,8 @@ class BookController extends Controller
         $book->load([
             'categorie',
             'reviews' => fn($q) => $q->latest(),
-            'reviews.user:id,nom,prenom,photo',
+            'reviews.user:id,nom,prenom',
+            'reviews.user.photo',
         ]);
 
         // Route publique : si un token est envoyé, on personnalise la réponse pour ce lecteur.

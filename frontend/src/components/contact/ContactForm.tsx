@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Loader2, Send, MailCheck, CheckCircle2, ArrowLeft, ArrowRight, RotateCw } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
+import { envoyerAWeb3Forms, type MessageContact } from '@/lib/web3forms';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,7 +18,7 @@ const DELAI_RENVOI = 60;
  * Formulaire de contact en 3 étapes :
  *  1. le visiteur écrit son message
  *  2. il saisit le code à 6 chiffres reçu par e-mail (prouve que l'adresse existe et lui appartient)
- *  3. confirmation : le message est transmis à la bibliothèque
+ *  3. confirmation : le message vérifié est remis à la bibliothèque par Web3Forms
  */
 export default function ContactForm() {
   const t = useTranslations('contact');
@@ -28,6 +29,7 @@ export default function ContactForm() {
   const [loading, setLoading] = useState(false);
   const [erreurCode, setErreurCode] = useState('');
   const [attente, setAttente] = useState(0); // secondes avant de pouvoir redemander un code
+  const [piege, setPiege] = useState(false); // champ invisible : seuls les robots le cochent
   const codeRef = useRef<HTMLInputElement>(null);
 
   // Compte à rebours du bouton « renvoyer le code »
@@ -39,6 +41,7 @@ export default function ContactForm() {
 
   const envoyer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (piege) return; // robot : rien n'est envoyé
     setLoading(true);
     try {
       const { data } = await api.post<{ token: string }>('/contact', formData);
@@ -60,7 +63,9 @@ export default function ContactForm() {
     setLoading(true);
     setErreurCode('');
     try {
-      await api.post('/contact/verify', { token, code: valeur });
+      const { data } = await api.post<{ transmettre?: MessageContact }>('/contact/verify', { token, code: valeur });
+      // Adresse vérifiée : le message part vers l'e-mail de la bibliothèque (une seule fois)
+      if (data.transmettre) await envoyerAWeb3Forms(data.transmettre);
       setEtape('envoye');
       setFormData(FORM_VIDE);
     } catch (err) {
@@ -161,6 +166,9 @@ export default function ContactForm() {
   // ── Étape 1 : formulaire ──
   return (
     <form onSubmit={envoyer} className={`${carte} space-y-6`}>
+      {/* Piège à robots (honeypot) : invisible et ignoré par les lecteurs d'écran */}
+      <input type="checkbox" name="botcheck" tabIndex={-1} autoComplete="off" aria-hidden className="hidden"
+        checked={piege} onChange={(e) => setPiege(e.target.checked)} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
         <div className="space-y-2">
           <Label htmlFor="nom">{t('form_name')}</Label>

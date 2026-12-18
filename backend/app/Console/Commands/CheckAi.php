@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Models\Book;
 use App\Services\Ai\BookIndexer;
+use App\Services\Ai\ChaineDeModeles;
+use App\Services\Ai\OpenAiCompatibleClient;
 use App\Services\Ai\GeminiClient;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,7 @@ class CheckAi extends Command
     protected $signature = 'ai:check';
     protected $description = "Vérifie la configuration de l'assistant IA (Gemini + pgvector)";
 
-    public function handle(GeminiClient $gemini): int
+    public function handle(GeminiClient $gemini, OpenAiCompatibleClient $secours): int
     {
         $ok = true;
         $cle = (string) config('ai.gemini.api_key');
@@ -62,7 +64,25 @@ class CheckAi extends Command
             $ok = false;
         }
 
-        // 3. Embeddings + pgvector
+        // 3. Fournisseurs de secours (Groq, OpenRouter) : une vraie réponse chacun
+        $chaine = ChaineDeModeles::configures();
+        $this->line('Chaîne de secours (AI_PROVIDERS) : ' . ($chaine ? implode(' → ', $chaine) : 'aucune'));
+        foreach (array_diff(ChaineDeModeles::FOURNISSEURS, ['gemini']) as $fournisseur) {
+            if (blank(config("ai.{$fournisseur}.api_key"))) {
+                $this->line("- {$fournisseur} : pas de clé (" . strtoupper($fournisseur) . '_API_KEY), ignoré');
+                continue;
+            }
+            try {
+                $debut = microtime(true);
+                $contenu = $secours->generate($fournisseur, [['role' => 'user', 'parts' => [['text' => 'Réponds seulement : OK']]]], config: ['maxOutputTokens' => 64]);
+                $texte = trim(collect($contenu['parts'] ?? [])->pluck('text')->filter()->implode(''));
+                $this->info(sprintf('✓ %s (%s) répond en %.1f s : « %s »', $fournisseur, config("ai.{$fournisseur}.model"), microtime(true) - $debut, mb_substr($texte, 0, 40)));
+            } catch (\Throwable $e) {
+                $this->warn("! {$fournisseur} ne répond pas : " . $e->getMessage());
+            }
+        }
+
+        // 4. Embeddings + pgvector
         try {
             $v = $gemini->embed('Histoire du Maroc');
             $this->info('✓ Embeddings : vecteur de ' . count($v) . ' dimensions');

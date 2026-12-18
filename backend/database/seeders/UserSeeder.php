@@ -47,7 +47,8 @@ class UserSeeder extends Seeder
                 'password' => Hash::make('password'),
                 'date_naissance' => '2000-05-15',
                 'telephone' => '+212600000002',
-                'cin' => 'AB123456',
+                // CIN seulement si la fonctionnalité est activée (autorisation de la commune)
+                'cin' => config('features.identite') ? 'AB123456' : null,
                 'adresse' => 'Tafraout, Maroc',
                 'statut' => 'actif',
             ]

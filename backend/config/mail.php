@@ -116,6 +116,11 @@ return [
     // Adresse qui reçoit les messages du formulaire de contact
     'admin_address' => env('ADMIN_EMAIL'),
 
+    // Messages de contact vérifiés : remis à la bibliothèque par Web3Forms, depuis le navigateur du visiteur
+    // (le plan gratuit de Web3Forms refuse les envois depuis un serveur). Laravel n'envoie donc que le code
+    // de vérification. CONTACT_ADMIN_MAIL=true : Laravel envoie aussi une copie à ADMIN_EMAIL.
+    'contact_admin_mail' => (bool) env('CONTACT_ADMIN_MAIL', false),
+
     // Formulaire de contact : refuser les domaines sans serveur de messagerie (requête DNS MX)
     'verify_dns' => (bool) env('MAIL_VERIFY_DNS', true),
 

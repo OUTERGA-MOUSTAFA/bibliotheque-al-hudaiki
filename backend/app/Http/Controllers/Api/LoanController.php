@@ -50,7 +50,7 @@ class LoanController extends Controller
     // Admin : liste des prêts en cours
     public function index()
     {
-        $loans = Loan::with(['book', 'user'])
+        $loans = Loan::with(['book', 'user.photo'])
             ->enCours()
             ->orderBy('date_retour_prevue')
             ->get()

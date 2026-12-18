@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { Link } from '@/navigation';
 import { api, apiErrorMessage } from '@/lib/api';
+import { envoyerAWeb3Forms, type MessageContact } from '@/lib/web3forms';
 
 // Ouverte depuis le bouton « Confirmer mon adresse » de l'e-mail : valide le message automatiquement
 export default function VerifyFromLink({ token, code }: { token: string; code: string }) {
@@ -18,8 +19,12 @@ export default function VerifyFromLink({ token, code }: { token: string; code: s
     // Un seul appel, même si React monte le composant deux fois en développement
     if (!lienValide || dejaEnvoye.current) return;
     dejaEnvoye.current = true;
-    api.post('/contact/verify', { token, code })
-      .then(() => setEtat('ok'))
+    api.post<{ transmettre?: MessageContact }>('/contact/verify', { token, code })
+      // Adresse vérifiée : le message part vers l'e-mail de la bibliothèque (une seule fois)
+      .then(async ({ data }) => {
+        if (data.transmettre) await envoyerAWeb3Forms(data.transmettre);
+        setEtat('ok');
+      })
       .catch((err) => {
         setMessage(apiErrorMessage(err, t('code_error')));
         setEtat('erreur');

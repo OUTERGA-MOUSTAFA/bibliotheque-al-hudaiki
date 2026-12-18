@@ -48,11 +48,14 @@ class AuthController extends Controller
             'date_naissance' => 'required|date|before:today',
             'adresse' => 'nullable|string|max:500',
             'telephone' => 'required|string|max:20',
-            'cin' => 'nullable|string|unique:users,cin|max:20',
-            'numero_massar' => 'nullable|string|unique:users,numero_massar|max:20',
             'etablissement' => 'nullable|string|max:255',
             // Loi 09-08 : consentement explicite obligatoire
             'consentement' => 'accepted',
+            // CIN / Massar : seulement si la fonctionnalité est activée (config/features.php)
+            ...(config('features.identite') ? [
+                'cin' => 'nullable|string|unique:users,cin|max:20',
+                'numero_massar' => 'nullable|string|unique:users,numero_massar|max:20',
+            ] : []),
         ], [
             'consentement.accepted' => __('Vous devez accepter la politique de confidentialité (Loi 09-08).'),
         ]);
@@ -61,7 +64,7 @@ class AuthController extends Controller
         $validated['consentement_at'] = now();
 
         $age = Carbon::parse($validated['date_naissance'])->age;
-        if ($age >= 18 && empty($validated['cin'])) {
+        if (config('features.identite') && $age >= 18 && empty($validated['cin'])) {
             throw ValidationException::withMessages([
                 'cin' => [__('Le CIN est requis pour les personnes majeures.')],
             ]);
@@ -249,7 +252,7 @@ class AuthController extends Controller
         $user = $request->user();
 
         return response()->json([
-            'user' => $user,
+            'user' => $user->load('photo'),
             'roles' => $user->getRoleNames(),
             'two_factor_enabled' => $user->hasEnabledTwoFactorAuthentication(),
         ]);
@@ -277,6 +280,7 @@ class AuthController extends Controller
             'avis' => $user->reviews()->with('book:id,titre')->get()
                 ->map(fn($r) => ['livre' => $r->book?->titre, 'note' => $r->note, 'commentaire' => $r->commentaire]),
             'messages_contact' => ContactRequest::where('email', $user->email)->get(['sujet', 'message', 'created_at']),
+            'photo_profil' => $user->photo()->first()?->only(['type', 'avatar', 'url']),
             'demandes_emprunt' => $user->loanRequests()->with('book:id,titre')->get()
                 ->map(fn($d) => ['livre' => $d->book?->titre, 'jours' => $d->borrow_days, 'statut' => $d->statut, 'date' => $d->created_at?->toIso8601String()]),
             // Conversation avec l'assistant IA (texte seulement : l'audio n'est jamais conservé)
@@ -301,6 +305,7 @@ class AuthController extends Controller
 
         $user->tokens()->delete();
         ContactRequest::where('email', $user->email)->delete();
+        $user->photo()->first()?->delete(); // libère aussi l'image sur Cloudinary (la cascade SQL ne le ferait pas)
         $user->delete(); // emprunts, favoris et avis supprimés en cascade
 
         return response()->noContent();
@@ -347,7 +352,7 @@ class AuthController extends Controller
         }
 
         return response()->json([
-            'user' => $user->fresh(),
+            'user' => $user->fresh('photo'),
             'roles' => $user->getRoleNames(),
         ]);
     }
@@ -361,7 +366,7 @@ class AuthController extends Controller
         }
 
         return [
-            'user' => $user->only(['id', 'nom', 'prenom', 'email', 'statut', 'date_naissance', 'telephone', 'adresse', 'etablissement', 'photo']),
+            'user' => $user->load('photo')->only(['id', 'nom', 'prenom', 'email', 'statut', 'date_naissance', 'telephone', 'adresse', 'etablissement', 'photo']),
             'roles' => $user->getRoleNames(),
             'token' => $user->createToken('auth')->plainTextToken,
         ];

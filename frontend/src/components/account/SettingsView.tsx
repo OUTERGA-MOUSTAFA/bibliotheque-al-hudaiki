@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TwoFactorSettings from '@/components/account/TwoFactorSettings';
+import PhotoSettings from '@/components/account/PhotoSettings';
 
 const card = 'bg-white rounded-2xl shadow-soft border border-stone-200 p-6';
 
@@ -223,6 +224,7 @@ export default function SettingsView() {
         </Link>
         <h1 className="text-3xl font-bold text-stone-900">{t('title')}</h1>
       </div>
+      <PhotoSettings />
       <ProfileForm />
       <PasswordForm />
       <TwoFactorSettings />

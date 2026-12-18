@@ -37,7 +37,7 @@ class AiAssistantTest extends TestCase
         parent::setUp();
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'lecteur', 'guard_name' => 'web']);
-        config(['ai.enabled' => true, 'ai.gemini.api_key' => 'cle-de-test']);
+        config(['ai.enabled' => true, 'ai.gemini.api_key' => 'cle-de-test', 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => null]);
         // Noms distincts pour que la simulation sache quelle étape appelle Gemini
         // (en production, routeur et modèle principal peuvent être le même modèle)
         config([
@@ -565,5 +565,152 @@ class AiAssistantTest extends TestCase
         $prompt = Prompts::agent($this->lecteur(), false, 'fr', '[]', 'my_account', '');
         $this->assertStringNotContainsString('→ tool call', $prompt);
         $this->assertStringContainsString('ONLY through function calling', $prompt);
+    }
+
+    // ── Chaîne de secours : Gemini → Groq → OpenRouter ──
+
+    private function activerSecours(): void
+    {
+        config([
+            'ai.providers' => ['gemini', 'groq', 'openrouter'],
+            'ai.groq.api_key' => 'cle-groq-test',
+            'ai.groq.model' => 'openai/gpt-oss-120b',
+            'ai.openrouter.api_key' => 'cle-openrouter-test',
+            'ai.openrouter.model' => 'openrouter/free',
+        ]);
+    }
+
+    // Réponse au format OpenAI : texte, ou appel d'outil
+    private static function openai(?string $texte, ?string $outil = null, array $args = []): array
+    {
+        $message = ['role' => 'assistant', 'content' => $texte];
+        if ($outil) {
+            $message['tool_calls'] = [['id' => 'call_' . $outil, 'type' => 'function', 'function' => ['name' => $outil, 'arguments' => json_encode((object) $args)]]];
+        }
+
+        return ['choices' => [['message' => $message]]];
+    }
+
+    public function test_gemini_en_panne_groq_repond_avec_les_outils(): void
+    {
+        $this->activerSecours();
+        $book = Book::factory()->create(['titre' => 'Contes du Souss', 'stock' => 2, 'max_borrow_days' => 21]);
+        Sanctum::actingAs($this->lecteur());
+        $tourGroq = 0;
+        Http::fake(function (Request $request) use (&$tourGroq, $book) {
+            $this->envoyees[] = $request;
+            if (str_contains($request->url(), 'generativelanguage')) {
+                return str_contains($request->url(), ':batchEmbedContents')
+                    ? Http::response(['embeddings' => array_map(fn($r) => ['values' => self::vecteur($r['content']['parts'][0]['text'])], $request['requests'])])
+                    : Http::failedConnection();
+            }
+            if (isset($request['response_format'])) {
+                return Http::response(self::openai(json_encode(['intent' => 'request_book', 'language' => 'fr', 'search_query' => 'Contes du Souss', 'only_available' => false])));
+            }
+            return Http::response(++$tourGroq === 1
+                ? self::openai(null, 'propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10])
+                : self::openai('Demande prête : cliquez sur **Confirmer la demande**.'));
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours'])
+            ->assertOk()
+            ->assertJsonPath('reply', 'Demande prête : cliquez sur **Confirmer la demande**.')
+            ->assertJsonPath('intent', 'request_book')
+            ->assertJsonPath('actions.0.type', 'confirm_request')
+            ->assertJsonPath('actions.0.book_id', $book->id);
+
+        $groq = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'api.groq.com'))->values();
+        $this->assertCount(3, $groq); // analyse + 2 tours d'outils
+        foreach ($groq as $r) {
+            $this->assertSame('Bearer cle-groq-test', $r->header('Authorization')[0] ?? null);
+            $this->assertStringNotContainsString('cle-groq-test', $r->url() . json_encode($r->data()));
+        }
+        $dernier = $groq->last();
+        $this->assertSame('openai/gpt-oss-120b', $dernier['model']);
+        $this->assertSame('low', $dernier['reasoning_effort']);
+        // Outils traduits en JSON Schema, et résultat renvoyé avec l'id de l'appel
+        $outil = collect($dernier['tools'])->firstWhere('function.name', 'propose_book_request');
+        $this->assertSame('object', $outil['function']['parameters']['type']);
+        $this->assertSame('integer', $outil['function']['parameters']['properties']['book_id']['type']);
+        $messages = $dernier['messages'];
+        $this->assertSame('system', $messages[0]['role']);
+        $this->assertSame('call_propose_book_request', $messages[count($messages) - 2]['tool_calls'][0]['id']);
+        $this->assertSame('tool', end($messages)['role']);
+        $this->assertSame('call_propose_book_request', end($messages)['tool_call_id']);
+        $this->assertStringContainsString('awaiting_user_confirmation', end($messages)['content']);
+
+        // Gemini est mis en pause : les messages suivants ne perdent plus de temps avec lui
+        $this->assertTrue(\App\Services\Ai\ChaineDeModeles::enPause('gemini'));
+        $this->assertSame(0, LoanRequest::count());
+    }
+
+    public function test_un_fournisseur_en_pause_n_est_plus_appele(): void
+    {
+        $this->activerSecours();
+        Sanctum::actingAs($this->lecteur());
+        Http::fake(function (Request $request) {
+            $this->envoyees[] = $request;
+            if (str_contains($request->url(), 'generativelanguage')) {
+                return Http::response(['error' => ['message' => 'Resource has been exhausted']], 429);
+            }
+            return Http::response(isset($request['response_format'])
+                ? self::openai('{"intent":"smalltalk","language":"fr","only_available":false}')
+                : self::openai('Bonjour ! Que puis-je faire pour vous ?'));
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertOk()->assertJsonPath('reply', 'Bonjour ! Que puis-je faire pour vous ?');
+        $this->assertSame(1, collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'generativelanguage'))->count());
+
+        $this->envoyees = [];
+        $this->postJson('/api/assistant/chat', ['message' => 'Merci'])->assertOk();
+        $this->assertFalse(collect($this->envoyees)->contains(fn($r) => str_contains($r->url(), 'generativelanguage')));
+        $this->assertFalse(collect($this->envoyees)->contains(fn($r) => str_contains($r->url(), 'openrouter.ai')));
+    }
+
+    public function test_openrouter_prend_le_relais_si_groq_echoue_aussi(): void
+    {
+        $this->activerSecours();
+        Sanctum::actingAs($this->lecteur());
+        Http::fake(function (Request $request) {
+            $this->envoyees[] = $request;
+            return match (true) {
+                str_contains($request->url(), 'generativelanguage') => Http::failedConnection(),
+                str_contains($request->url(), 'api.groq.com') => Http::response(['error' => ['message' => 'Service unavailable']], 503),
+                isset($request['response_format']) => Http::response(self::openai('{"intent":"smalltalk","language":"fr","only_available":false}')),
+                // OpenRouter peut signaler une erreur dans un HTTP 200 : traitée comme une erreur
+                default => Http::response(self::openai('Réponse via OpenRouter')),
+            };
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertOk()->assertJsonPath('reply', 'Réponse via OpenRouter');
+        $openrouter = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'openrouter.ai/api/v1/chat/completions'))->last();
+        $this->assertSame('openrouter/free', $openrouter['model']);
+        $this->assertArrayNotHasKey('reasoning_effort', $openrouter->data());
+    }
+
+    public function test_tous_les_fournisseurs_au_quota_message_clair(): void
+    {
+        $this->activerSecours();
+        Sanctum::actingAs($this->lecteur());
+        Http::fake(function (Request $request) {
+            $this->envoyees[] = $request;
+            // OpenRouter : quota signalé dans un corps HTTP 200
+            return str_contains($request->url(), 'openrouter.ai')
+                ? Http::response(['error' => ['code' => 429, 'message' => 'Rate limit exceeded: free-models-per-day']])
+                : Http::response(['error' => ['message' => 'Rate limit reached']], 429);
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Un livre sur le Maroc ?'])
+            ->assertStatus(429)
+            ->assertJsonPath('message', "L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes.");
+    }
+
+    public function test_un_fournisseur_sans_cle_est_ignore(): void
+    {
+        config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);
+        $this->assertSame(['gemini'], \App\Services\Ai\ChaineDeModeles::configures());
+
+        config(['ai.providers' => ['groq', 'gemini', 'inconnu'], 'ai.groq.api_key' => 'x']);
+        $this->assertSame(['groq', 'gemini'], \App\Services\Ai\ChaineDeModeles::configures());
     }
 }

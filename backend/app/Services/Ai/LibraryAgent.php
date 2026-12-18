@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Log;
 //   1. Analyse   : intention, langue, requête de recherche autonome (JSON, modèle léger),
 //                  à la lumière de la mémoire de la conversation
 //   2. Recherche : livres pertinents (pgvector + mots-clés) injectés dans le contexte
-//   3. Réponse   : modèle principal + outils + mémoire, raisonnement étape par étape en silence
+//   3. Réponse   : modèle principal + outils + mémoire (few-shot)
+// Chaque appel passe par ChaineDeModeles : Gemini, puis Groq / OpenRouter en secours.
 class LibraryAgent
 {
     // Intentions pour lesquelles on cherche des livres avant de répondre
@@ -22,6 +23,7 @@ class LibraryAgent
 
     public function __construct(
         private GeminiClient $gemini,
+        private ChaineDeModeles $chaine,
         private BookRetriever $retriever,
         private LoanService $loans,
         private ConversationMemory $memoire,
@@ -102,8 +104,9 @@ class LibraryAgent
                 ->map(fn($c) => ($c['role'] === 'user' ? 'User' : 'Assistant') . ': ' . ($c['parts'][0]['text'] ?? ''))
                 ->implode("\n");
 
-            $contenu = $this->gemini->generate(// kayjib les livres li 3ndhom 3la9a b sual (RAG).
-                config('ai.gemini.router_model'),
+            // Gemini d'abord ; s'il ne répond pas, Groq puis OpenRouter (ChaineDeModeles)
+            $contenu = $this->chaine->nouvelle()->generer(// kayjib les livres li 3ndhom 3la9a b sual (RAG).
+                'router',
                 [['role' => 'user', 'parts' => [['text' => "MEMORY:\n{$memoire}\n\nConversation:\n{$resume}\n\nAnalyze the LAST user message."]]]],
                 Prompts::routeur($admin),
                 config: [
@@ -111,7 +114,6 @@ class LibraryAgent
                     'responseMimeType' => 'application/json',
                     'responseSchema' => Prompts::schemaRouteur(),
                 ],
-                timeout: (int) config('ai.router_timeout', 12),
             );
 
             $json = json_decode($this->texte($contenu), true);
@@ -149,22 +151,23 @@ class LibraryAgent
         $max = (int) config('ai.max_tool_rounds', 5);
         $debut = $conversation;
         $resultats = [];
+        // Fournisseurs pour ce message : Gemini, puis Groq, puis OpenRouter si le précédent échoue
+        $chaine = $this->chaine->nouvelle();
 
         for ($tour = 0; $tour <= $max; $tour++) {
             // Au dernier tour, plus d'outils : le modèle doit conclure
             try {
-                $contenu = $this->gemini->generate(
-                    config('ai.gemini.chat_model'),
+                $contenu = $chaine->generer(
+                    'chat',
                     $conversation,
                     $systeme,
                     $tour < $max ? $declarations : [],
                     ['temperature' => 0.4, 'maxOutputTokens' => 1024],
-                    timeout: (int) config('ai.chat_timeout', 25),
                 );
             } catch (QuotaDepasse $e) {
-                throw $e; // le modèle de secours partage souvent le même quota : inutile d'insister
+                throw $e; // tous les fournisseurs ont atteint leur quota : inutile d'insister
             } catch (\Throwable $e) {
-                // Modèle principal trop lent ou en panne : réponse de secours par le modèle léger,
+                // Tous les fournisseurs en échec : dernière chance avec le modèle léger de Gemini,
                 // avec les résultats d'outils déjà obtenus, plutôt qu'un « assistant indisponible »
                 Log::warning('Assistant IA : modèle principal en échec, réponse de secours', ['tour' => $tour, 'error' => $e->getMessage()]);
                 return $this->reponseDeSecours($debut, $systeme, $resultats, $outils);

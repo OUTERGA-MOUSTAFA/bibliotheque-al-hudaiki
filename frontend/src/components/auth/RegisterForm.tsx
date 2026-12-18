@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { IDENTITY_FIELDS } from '@/lib/features';
 
 export default function RegisterForm() {
   const t = useTranslations('auth');
@@ -60,7 +61,13 @@ export default function RegisterForm() {
     setLoading(true);
 
     try {
-      await register({ ...formData, consentement });
+      // CIN / Massar désactivés : jamais envoyés à l'API
+      const payload: Record<string, unknown> = { ...formData, consentement };
+      if (!IDENTITY_FIELDS) {
+        delete payload.cin;
+        delete payload.numero_massar;
+      }
+      await register(payload);
       toast.success(t('register_success'));
       router.push('/compte');
       router.refresh();
@@ -134,8 +141,9 @@ export default function RegisterForm() {
         </div>
       </div>
 
-      {/* Pièces d'identité : le CIN est exigé par l'API pour les majeurs */}
+      {/* Pièces d'identité : le CIN est exigé par l'API pour les majeurs (si la fonctionnalité est activée) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {IDENTITY_FIELDS && (
         <div className="space-y-2">
           <Label htmlFor="cin" className={errors.cin ? "text-coral-600" : ""}>
             {t('cin')} {isMajeur ? '*' : <span className="text-stone-400 font-normal">({t('optional')})</span>}
@@ -153,6 +161,7 @@ export default function RegisterForm() {
             ? <p className="text-xs text-coral-600">{errors.cin}</p>
             : isMajeur && <p className="text-xs text-stone-500">{t('cin_hint')}</p>}
         </div>
+        )}
 
         <div className="space-y-2">
           <Label htmlFor="adresse" className={errors.adresse ? "text-coral-600" : ""}>
@@ -171,7 +180,7 @@ export default function RegisterForm() {
         </div>
 
         {/* Le numéro Massar ne concerne que les élèves : affiché quand un établissement est saisi */}
-        {isEtudiant && (
+        {IDENTITY_FIELDS && isEtudiant && (
           <div className="space-y-2">
             <Label htmlFor="numero_massar" className={errors.numero_massar ? "text-coral-600" : ""}>
               {t('numero_massar')} <span className="text-stone-400 font-normal">({t('optional')})</span>

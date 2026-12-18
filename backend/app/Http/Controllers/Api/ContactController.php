@@ -15,7 +15,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * Formulaire de contact avec vérification de l'adresse e-mail :
  *  1. POST /contact          → message enregistré « en attente », code à 6 chiffres envoyé au visiteur
- *  2. POST /contact/verify   → code correct : message validé et transmis à l'admin
+ *  2. POST /contact/verify   → code correct : message validé, renvoyé UNE fois au navigateur qui le
+ *                              remet à la bibliothèque par Web3Forms (+ visible dans /admin/contacts)
  *  3. POST /contact/resend   → nouveau code (au plus un par minute)
  * Une adresse inventée ne reçoit jamais le code : le message n'atteint jamais l'admin
  * et il est supprimé au bout de 24 h (model:prune).
@@ -75,12 +76,16 @@ class ContactController extends Controller
             throw ValidationException::withMessages(['code' => [$message]]);
         }
 
-        // Transmis à l'admin une seule fois, au moment de la validation
-        if (!$dejaVerifie) {
+        // Transmis une seule fois, au moment de la validation : le navigateur reçoit le message à remettre
+        // à Web3Forms (il l'a écrit lui-même, et seul le détenteur du code peut l'obtenir)
+        if (!$dejaVerifie && config('mail.contact_admin_mail')) {
             $this->notifierAdmin($contact);
         }
 
-        return response()->json(['message' => __('Votre message a été envoyé avec succès.')]);
+        return response()->json(array_filter([
+            'message' => __('Votre message a été envoyé avec succès.'),
+            'transmettre' => $dejaVerifie ? null : $contact->only(['nom', 'email', 'sujet', 'message']),
+        ]));
     }
 
     public function resend(Request $request)

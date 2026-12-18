@@ -22,12 +22,37 @@ return [
         'timeout' => (int) env('AI_TIMEOUT', 30),
     ],
 
+    // Chaîne de secours : si un fournisseur ne répond pas (quota, panne, lenteur), le suivant répond
+    // au même message. Un fournisseur sans clé est ignoré. Les embeddings (RAG) et les messages vocaux
+    // restent chez Gemini : les vecteurs déjà stockés dans Neon ont été calculés par Gemini.
+    'providers' => array_filter(array_map('trim', explode(',', (string) env('AI_PROVIDERS', 'gemini,groq,openrouter')))),
+
+    // Groq : gratuit sans carte bancaire (limites par modèle, voir console.groq.com/settings/limits)
+    'groq' => [
+        'api_key' => env('GROQ_API_KEY'),
+        'base_url' => env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
+        'model' => env('GROQ_MODEL', 'openai/gpt-oss-120b'),
+        'reasoning_effort' => env('GROQ_REASONING_EFFORT', 'low'), // modèles gpt-oss : low = rapide
+    ],
+
+    // OpenRouter : modèles « :free » (50 requêtes/jour sans crédits achetés). openrouter/free choisit
+    // un modèle gratuit qui sait appeler des outils.
+    'openrouter' => [
+        'api_key' => env('OPENROUTER_API_KEY'),
+        'base_url' => env('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
+        'model' => env('OPENROUTER_MODEL', 'openrouter/free'),
+    ],
+
+    // Pause d'un fournisseur en échec (secondes) : après un quota dépassé, après une panne / lenteur
+    'cooldown_quota' => (int) env('AI_COOLDOWN_QUOTA', 300),
+    'cooldown_error' => (int) env('AI_COOLDOWN_ERROR', 60),
+
     // Niveau de réflexion des modèles Gemini 3 : « low » = réponses rapides (recommandé ici),
     // « high » = plus de raisonnement mais plusieurs secondes de plus. Vide = réglage de Google.
     'thinking_level' => env('AI_THINKING_LEVEL', 'low'),
 
-    // Délais par étape (secondes). Si le modèle principal dépasse chat_timeout, le modèle léger
-    // répond à sa place (fallback_timeout). Total < 60 s : le délai du navigateur.
+    // Délais par étape et par fournisseur (secondes). Au-delà, le fournisseur suivant prend le relais.
+    // Total < 60 s : le délai du navigateur.
     'router_timeout' => (int) env('AI_ROUTER_TIMEOUT', 12),
     'chat_timeout' => (int) env('AI_CHAT_TIMEOUT', 25),
     'fallback_timeout' => (int) env('AI_FALLBACK_TIMEOUT', 20),

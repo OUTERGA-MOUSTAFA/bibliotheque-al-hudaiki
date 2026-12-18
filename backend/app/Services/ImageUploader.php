@@ -15,19 +15,40 @@ class ImageUploader
     // Dossier Cloudinary du site : on ne supprime jamais rien en dehors
     private const DOSSIER = 'al-hudaiki';
 
-    // Couvertures de livres : Cloudinary réduit l'image dès l'envoi (une photo de 6000 px devient
-    // ~1200 px) et la recompresse. Le stockage et chaque affichage pèsent ainsi beaucoup moins.
+    // Images envoyées par l'admin ou les lecteurs : Cloudinary les réduit dès l'envoi, les recompresse
+    // et les ENREGISTRE EN WEBP (« format »), quel que soit le fichier reçu (jpg, png ou webp).
+    // Le WebP pèse 25 à 35 % de moins qu'un JPEG de même qualité : premier affichage plus rapide.
     // Formats limités côté Cloudinary aussi : un fichier qui passerait la validation Laravel
     // sans être une vraie image est refusé une seconde fois.
     private const OPTIONS = [
+        // Couvertures : une photo de 6000 px devient ~1200 px
         'books' => [
             'allowed_formats' => ['jpg', 'jpeg', 'png', 'webp'],
+            'format' => 'webp',
             'transformation' => [['width' => 1200, 'height' => 1600, 'crop' => 'limit', 'quality' => 'auto:good']],
+        ],
+        // Photos de profil : carré 400 px centré sur le visage s'il y en a un
+        'avatars' => [
+            'allowed_formats' => ['jpg', 'jpeg', 'png', 'webp'],
+            'format' => 'webp',
+            'transformation' => [['width' => 400, 'height' => 400, 'crop' => 'fill', 'gravity' => 'auto', 'quality' => 'auto:good']],
+        ],
+        // Bannières de l'accueil : grandes images, largeur limitée à 2000 px
+        'hero' => [
+            'allowed_formats' => ['jpg', 'jpeg', 'png', 'webp'],
+            'format' => 'webp',
+            'transformation' => [['width' => 2000, 'crop' => 'limit', 'quality' => 'auto:good']],
         ],
     ];
 
     // Envoie l'image sur Cloudinary et renvoie son URL https. Le détail d'une erreur reste dans les logs.
     public function upload(UploadedFile $file, string $folder): string
+    {
+        return $this->envoyer($file, $folder)['url'];
+    }
+
+    /** @return array{url: string, public_id: string} */
+    public function envoyer(UploadedFile $file, string $folder): array
     {
         try {
             $this->configurer();
@@ -36,10 +57,25 @@ class ImageUploader
                 self::OPTIONS[$folder] ?? [],
             ));
 
-            return $upload['secure_url'];
+            return ['url' => $upload['secure_url'], 'public_id' => $upload['public_id']];
         } catch (\Throwable $e) {
             Log::error('Upload Cloudinary échoué', ['folder' => $folder, 'error' => $e->getMessage()]);
             abort(502, __("L'envoi de l'image a échoué. Réessayez plus tard."));
+        }
+    }
+
+    // Efface une image par son public_id (photos de profil : une image n'appartient qu'à un lecteur).
+    // Jamais en dehors du dossier du site ; un échec est seulement noté dans les logs.
+    public function supprimerParId(?string $publicId): void
+    {
+        if (! $publicId || ! str_starts_with($publicId, self::DOSSIER . '/')) {
+            return;
+        }
+
+        try {
+            $this->detruire($publicId);
+        } catch (\Throwable $e) {
+            Log::warning('Suppression Cloudinary échouée', ['public_id' => $publicId, 'error' => $e->getMessage()]);
         }
     }
 

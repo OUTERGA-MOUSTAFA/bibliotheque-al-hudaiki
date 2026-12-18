@@ -60,6 +60,11 @@ class SendTestMail extends Command
                 => 'Clé API refusée : recopiez une clé « xkeysib-… » (SMTP & API → Clés API) dans BREVO_API_KEY, sans espace ni guillemet.',
             str_contains($e, 'sender')
                 => 'Expéditeur refusé : MAIL_FROM_ADDRESS doit être une adresse vérifiée dans Brevo → Expéditeurs.',
+            // Gmail (mot de passe d'application : myaccount.google.com/apppasswords)
+            str_contains($e, '535') || str_contains($e, 'username and password not accepted') || str_contains($e, 'badcredentials')
+                => "Gmail refuse l'identifiant : MAIL_USERNAME = votre adresse Gmail complète, MAIL_PASSWORD = le mot de passe d'application de 16 lettres (sans espaces), créé après avoir activé la validation en deux étapes.",
+            str_contains($e, 'timed out') || str_contains($e, 'connection refused') || str_contains($e, 'could not connect') || str_contains($e, 'network is unreachable')
+                => "Serveur SMTP injoignable : l'hébergeur bloque peut-être les ports SMTP sortants. Essayez MAIL_PORT=587 avec MAIL_SCHEME=smtp, sinon utilisez Brevo (API HTTPS).",
             str_contains($e, 'not activated') || str_contains($e, 'not yet activated') || str_contains($e, 'suspended')
                 => "Compte Brevo pas encore activé pour l'envoi transactionnel : terminez la validation du compte (e-mail de Brevo, profil complet).",
             default => null,

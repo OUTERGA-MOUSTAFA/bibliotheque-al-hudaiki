@@ -20,7 +20,8 @@ const csp = [
   // https: — les logos de partenaires peuvent venir de n'importe quel site saisi par l'admin
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' ${apiOrigin}${isDev ? ' ws: http://localhost:* http://127.0.0.1:*' : ''}`,
+  // api.web3forms.com : remise des messages de contact vérifiés (src/lib/web3forms.ts)
+  `connect-src 'self' ${apiOrigin} https://api.web3forms.com${isDev ? ' ws: http://localhost:* http://127.0.0.1:*' : ''}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -46,6 +47,10 @@ const nextConfig: NextConfig = {
   // Ne pas annoncer « X-Powered-By: Next.js » (aide les attaquants à cibler les failles connues)
   poweredByHeader: false,
   images: {
+    // Images servies directement par Cloudinary / Unsplash à la bonne taille, en AVIF ou WebP
+    // (src/lib/imageLoader.ts) : premier affichage rapide, sans passer par l'optimiseur de Vercel
+    loader: 'custom',
+    loaderFile: './src/lib/imageLoader.ts',
     // Qualités autorisées pour next/image (couvertures nettes dans la fiche du livre)
     qualities: [40, 75, 85, 90],
     remotePatterns: [

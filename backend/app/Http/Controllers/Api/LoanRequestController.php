@@ -64,7 +64,7 @@ class LoanRequestController extends Controller
     // Admin : demandes en attente (par défaut) ou historique (?statut=tous)
     public function index(Request $request)
     {
-        $query = LoanRequest::with(['book:id,titre,slug,image,stock,statut,max_borrow_days', 'user:id,nom,prenom,photo,telephone,statut'])
+        $query = LoanRequest::with(['book:id,titre,slug,image,stock,statut,max_borrow_days', 'user:id,nom,prenom,telephone,statut', 'user.photo'])
             ->orderBy('created_at');
 
         if ($request->statut !== 'tous') {

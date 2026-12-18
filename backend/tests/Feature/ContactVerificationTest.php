@@ -53,6 +53,7 @@ class ContactVerificationTest extends TestCase
 
     public function test_bon_code_le_message_est_transmis_a_l_admin_une_seule_fois(): void
     {
+        config(['mail.contact_admin_mail' => true]);
         [$token, $code] = $this->envoyer();
 
         $this->postJson('/api/contact/verify', ['token' => $token, 'code' => $code])->assertOk();
@@ -60,6 +61,33 @@ class ContactVerificationTest extends TestCase
 
         Mail::assertSent(ContactRequestMail::class, 1);
         $this->assertNotNull(ContactRequest::first()->verified_at);
+    }
+
+    public function test_par_defaut_web3forms_seul_le_message_est_rendu_une_fois_au_navigateur(): void
+    {
+        [$token, $code] = $this->envoyer();
+
+        $this->postJson('/api/contact/verify', ['token' => $token, 'code' => $code])
+            ->assertOk()
+            ->assertExactJson([
+                'message' => 'Votre message a été envoyé avec succès.',
+                'transmettre' => ['nom' => $this->formulaire['nom'], 'email' => 'sara@example.com', 'sujet' => $this->formulaire['sujet'], 'message' => $this->formulaire['message']],
+            ]);
+
+        // Deuxième validation (double clic, lien de l'e-mail) : rien à retransmettre, pas de doublon
+        $this->postJson('/api/contact/verify', ['token' => $token, 'code' => $code])
+            ->assertOk()->assertJsonMissingPath('transmettre');
+        Mail::assertNotSent(ContactRequestMail::class);
+        $this->assertNotNull(ContactRequest::first()->verified_at);
+    }
+
+    public function test_sans_bon_code_le_message_n_est_jamais_rendu(): void
+    {
+        [$token, $code] = $this->envoyer();
+        $faux = $code === '000000' ? '111111' : '000000';
+
+        $this->postJson('/api/contact/verify', ['token' => $token, 'code' => $faux])->assertStatus(422)->assertJsonMissingPath('transmettre');
+        $this->postJson('/api/contact/verify', ['token' => 'faux', 'code' => $code])->assertStatus(422)->assertJsonMissingPath('transmettre');
     }
 
     public function test_mauvais_code_puis_blocage_apres_5_essais(): void

@@ -31,7 +31,7 @@ class ReviewController extends Controller
 
         $this->recalculerNote($book);
 
-        return response()->json($review->load('user:id,nom,prenom,photo'), $review->wasRecentlyCreated ? 201 : 200);
+        return response()->json($review->load('user:id,nom,prenom', 'user.photo'), $review->wasRecentlyCreated ? 201 : 200);
     }
 
     // Supprimer un avis : son auteur ou un admin
