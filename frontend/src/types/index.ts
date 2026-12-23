@@ -99,6 +99,8 @@ export interface AdminLoan {
   date_pret: string;
   date_retour_prevue: string;
   jours_retard: number;
+  a_retirer: boolean; // réservé, pas encore retiré à la bibliothèque
+  annule_apres: string | null; // annulé automatiquement après ce jour s'il n'est pas retiré
 }
 
 export interface DashboardData {
@@ -164,8 +166,9 @@ export interface HeroData {
 // Demande d'emprunt faite via l'assistant IA (validée par l'admin)
 export interface LoanRequest {
   id: number;
-  statut: 'en_attente' | 'approuvee' | 'refusee' | 'annulee';
+  statut: 'en_attente' | 'approuvee' | 'refusee' | 'annulee' | 'expiree';
   borrow_days: number;
+  date_retrait: string | null; // jour où le lecteur viendra chercher le livre
   motif_refus: string | null;
   created_at: string;
   decided_at: string | null;

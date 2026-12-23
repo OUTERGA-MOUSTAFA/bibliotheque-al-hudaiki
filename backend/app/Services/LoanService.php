@@ -6,7 +6,11 @@ use App\Models\Book;
 use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 // Règles d'emprunt, partagées par le bouton « Emprunter », les demandes de l'assistant IA
@@ -80,20 +84,24 @@ class LoanService
 
     // Crée le prêt et retire l'exemplaire du stock. Le lecteur et le livre sont verrouillés :
     // deux demandes simultanées ne peuvent ni dépasser la limite, ni emprunter le dernier exemplaire deux fois.
-    public function emprunter(int $userId, int $bookId, int $jours): Loan
+    // $retrait : jour de retrait prévu (prêt issu d'une demande). Le prêt commence ce jour-là, la date de
+    // retour est calculée à partir de lui (le lecteur ne perd pas les jours où il n'a pas encore le livre),
+    // et il reste « à retirer » tant que l'admin n'a pas constaté le retrait.
+    public function emprunter(int $userId, int $bookId, int $jours, ?Carbon $retrait = null): Loan
     {
-        return DB::transaction(function () use ($userId, $bookId, $jours) {
+        return DB::transaction(function () use ($userId, $bookId, $jours, $retrait) {
             $user = User::lockForUpdate()->findOrFail($userId);
             $book = Book::lockForUpdate()->findOrFail($bookId);
 
             $this->verifier($user, $book, $jours);
 
+            $debut = $retrait ? Carbon::parse(max($retrait->toDateString(), self::aujourdhui()->toDateString())) : today();
             $loan = Loan::create([
                 'book_id' => $book->id,
                 'user_id' => $user->id,
-                'date_pret' => today(),
-                'date_retour_prevue' => today()->addDays($jours),
-            ]);
+                'date_pret' => $debut,
+                'date_retour_prevue' => $debut->copy()->addDays($jours),
+            ] + ($retrait ? ['retire_at' => null] : []));
 
             $book->decrement('stock');
             $book->increment('nb_emprunts');
@@ -105,10 +113,13 @@ class LoanService
         });
     }
 
-    // Demande faite via l'assistant : rien ne bouge dans le stock tant que l'admin n'a pas approuvé
-    public function demander(int $userId, int $bookId, int $jours): LoanRequest
+    // Demande faite via l'assistant : rien ne bouge dans le stock tant que l'admin n'a pas approuvé.
+    // $retrait : jour où le lecteur viendra chercher le livre (aujourd'hui par défaut).
+    public function demander(int $userId, int $bookId, int $jours, ?string $retrait = null): LoanRequest
     {
-        return DB::transaction(function () use ($userId, $bookId, $jours) {
+        $date = $this->verifierDateRetrait($retrait ?? self::aujourdhui()->toDateString());
+
+        return DB::transaction(function () use ($userId, $bookId, $jours, $date) {
             $user = User::lockForUpdate()->findOrFail($userId);
             $book = Book::findOrFail($bookId);
 
@@ -118,9 +129,128 @@ class LoanService
                 'user_id' => $user->id,
                 'book_id' => $book->id,
                 'borrow_days' => $jours,
+                'date_retrait' => $date->toDateString(),
                 'statut' => LoanRequest::EN_ATTENTE,
             ]);
         });
+    }
+
+    // « Aujourd'hui » à la bibliothèque (Tafraout), pas en UTC : à 23 h 30 au Maroc, c'est déjà demain en UTC+1
+    public static function aujourdhui(): CarbonImmutable
+    {
+        return CarbonImmutable::now(config('library.timezone', 'Africa/Casablanca'))->startOfDay();
+    }
+
+    // Jour de retrait valide : format AAAA-MM-JJ, entre aujourd'hui et aujourd'hui + N jours, bibliothèque ouverte.
+    // Le modèle d'IA traduit « jeudi » ou « ghda » en date ; c'est ICI que la date est réellement contrôlée.
+    public function verifierDateRetrait(string $date): CarbonImmutable
+    {
+        $fuseau = config('library.timezone', 'Africa/Casablanca');
+        try {
+            if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                throw new \InvalidArgumentException();
+            }
+            $jour = CarbonImmutable::createFromFormat('!Y-m-d', $date, $fuseau);
+        } catch (\Throwable) {
+            abort(422, __('Date de retrait invalide.'));
+        }
+
+        $max = (int) config('library.pickup_max_days', 7);
+        if ($jour->lt(self::aujourdhui())) {
+            abort(422, __('La date de retrait est déjà passée.'));
+        }
+        if ($jour->gt(self::aujourdhui()->addDays($max))) {
+            abort(422, __('Le retrait doit avoir lieu dans les :max prochains jours.', ['max' => $max]));
+        }
+        if (in_array(strtolower($jour->englishDayOfWeek), config('library.closed_days', []), true)) {
+            abort(422, __('La bibliothèque est fermée ce jour-là.'));
+        }
+
+        return $jour;
+    }
+
+    // Même vérification, sans erreur : la raison du refus, ou null si la date convient
+    public function raisonDateRetrait(string $date): ?string
+    {
+        try {
+            $this->verifierDateRetrait($date);
+            return null;
+        } catch (HttpExceptionInterface $e) {
+            return $e->getMessage();
+        }
+    }
+
+    // L'admin constate que le lecteur est venu chercher le livre. Venu plus tôt que prévu :
+    // le prêt commence aujourd'hui (même durée), le lecteur ne perd aucun jour.
+    public function marquerRetire(Loan $loan): Loan
+    {
+        return DB::transaction(function () use ($loan) {
+            $loan = Loan::lockForUpdate()->findOrFail($loan->id);
+            if ($loan->date_retour_reelle) {
+                abort(422, __('Ce livre a déjà été rendu.'));
+            }
+            if ($loan->retire_at) {
+                abort(422, __('Ce livre a déjà été retiré.'));
+            }
+
+            $donnees = ['retire_at' => now()];
+            if ($loan->date_pret->gt(today())) {
+                $duree = (int) $loan->date_pret->diffInDays($loan->date_retour_prevue);
+                $donnees += ['date_pret' => today(), 'date_retour_prevue' => today()->addDays($duree)];
+            }
+            $loan->update($donnees);
+
+            return $loan;
+        });
+    }
+
+    // Livres jamais retirés : au-delà de la date de retrait + le délai de grâce,
+    //  - une demande toujours en attente expire ;
+    //  - un prêt « à retirer » est annulé et l'exemplaire revient au stock.
+    // Lancé chaque nuit (planificateur) ET au plus une fois par heure quand l'admin ou l'assistant regarde
+    // les prêts : sur un hébergement sans planificateur, l'annulation se fait quand même.
+    public function expirerRetraitsManques(): array
+    {
+        $limite = self::aujourdhui()->subDays((int) config('library.pickup_grace_days', 2))->toDateString();
+
+        $demandes = LoanRequest::enAttente()->whereNotNull('date_retrait')->whereDate('date_retrait', '<', $limite)
+            ->update(['statut' => LoanRequest::EXPIREE, 'motif_refus' => __('Non traitée avant la date de retrait.'), 'decided_at' => now()]);
+
+        $prets = 0;
+        Loan::aRetirer()->whereDate('date_pret', '<', $limite)->orderBy('id')->each(function (Loan $loan) use (&$prets) {
+            DB::transaction(function () use ($loan, &$prets) {
+                $loan = Loan::lockForUpdate()->find($loan->id);
+                if (! $loan || $loan->retire_at || $loan->date_retour_reelle) {
+                    return;
+                }
+                LoanRequest::where('loan_id', $loan->id)->update(['statut' => LoanRequest::EXPIREE, 'motif_refus' => __('Livre non retiré à temps.')]);
+
+                $book = Book::withTrashed()->lockForUpdate()->find($loan->book_id);
+                if ($book) {
+                    $book->increment('stock');
+                    $book->decrement('nb_emprunts');
+                    if ($book->statut === 'emprunte') {
+                        $book->update(['statut' => 'disponible']);
+                    }
+                }
+                $loan->delete();
+                $prets++;
+            });
+        });
+
+        if ($demandes || $prets) {
+            Log::info('Retraits manqués expirés', ['demandes' => $demandes, 'prets' => $prets]);
+        }
+
+        return ['requests' => $demandes, 'loans' => $prets];
+    }
+
+    // Au plus une fois par heure (voir expirerRetraitsManques)
+    public function expirerSiBesoin(): void
+    {
+        if (Cache::add('loans:expiration-retraits', true, 3600)) {
+            $this->expirerRetraitsManques();
+        }
     }
 
     // L'admin approuve : le stock et les règles sont revérifiés à cet instant, puis le prêt est créé
@@ -132,7 +262,10 @@ class LoanService
                 abort(422, __('Cette demande a déjà été traitée.'));
             }
 
-            $loan = $this->emprunter($demande->user_id, $demande->book_id, $demande->borrow_days);
+            // Le prêt commence le jour de retrait choisi (ou aujourd'hui pour les anciennes demandes sans date)
+            // et reste « à retirer » jusqu'à ce que l'admin constate le retrait
+            $loan = $this->emprunter($demande->user_id, $demande->book_id, $demande->borrow_days,
+                Carbon::parse(($demande->date_retrait ?? self::aujourdhui())->toDateString()));
 
             $demande->update([
                 'statut' => LoanRequest::APPROUVEE,

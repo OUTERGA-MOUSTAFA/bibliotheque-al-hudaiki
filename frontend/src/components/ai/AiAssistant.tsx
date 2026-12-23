@@ -6,7 +6,7 @@ import { Bot, Loader2, Mic, RotateCcw, Send, Sparkles, Square, Trash2, X } from 
 import { useAuth } from '@/hooks/useAuth';
 import { apiErrorMessage } from '@/lib/api';
 import {
-  assistantEnabled, fetchConversation, markActionDone, resetConversation, sendToAssistant, sendVoiceToAssistant,
+  assistantEnabled, fetchConversation, resetConversation, sendToAssistant, sendVoiceToAssistant,
   type AssistantBook, type AssistantReply, type ChatMessage,
 } from '@/lib/assistant';
 import PublicBookModal from '@/components/books/PublicBookModal';
@@ -149,11 +149,6 @@ export default function AiAssistant() {
     if (recording && Date.now() - pressStart.current >= HOLD_MS) recorder.stop(true);
   };
 
-  const markDone = (messageId: string, index: number, result: 'ok' | 'rejected') => {
-    setMessages((all) => all.map((m) => (m.id === messageId ? { ...m, done: { ...m.done, [index]: result } } : m)));
-    markActionDone(messageId, index, result);
-  };
-
   const newChat = async () => {
     stopSpeaking();
     setMessages([]);
@@ -169,7 +164,7 @@ export default function AiAssistant() {
   if (authLoading || !isAuthenticated || !enabled) return null;
 
   const suggestions = isAdmin
-    ? [t('suggest_admin_requests'), t('suggest_admin_late'), t('suggest_admin_stats'), t('suggest_admin_out_of_stock')]
+    ? [t('suggest_admin_requests'), t('suggest_admin_pickups'), t('suggest_admin_add_book'), t('suggest_admin_late')]
     : [t('suggest_recommend'), t('suggest_available_ar'), t('suggest_my_loans'), t('suggest_my_requests')];
 
   return (
@@ -231,7 +226,6 @@ export default function AiAssistant() {
                 isAdmin={isAdmin}
                 onAsk={ask}
                 onOpenBook={openBook}
-                onActionDone={(i, r) => markDone(m.id, i, r)}
                 onNavigate={() => { if (window.innerWidth < 640) setOpen(false); }}
                 speaking={speakingId === m.id}
                 onSpeak={canSpeak ? () => (speakingId === m.id ? stopSpeaking() : speak(m.id, m.content)) : undefined}

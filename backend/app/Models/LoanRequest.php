@@ -11,11 +11,14 @@ class LoanRequest extends Model
     public const APPROUVEE = 'approuvee';
     public const REFUSEE = 'refusee';
     public const ANNULEE = 'annulee';
+    // Pas traitée ou pas retirée à temps (date de retrait + délai de grâce dépassés)
+    public const EXPIREE = 'expiree';
 
     protected $fillable = [
         'user_id',
         'book_id',
         'borrow_days',
+        'date_retrait',
         'statut',
         'source',
         'motif_refus',
@@ -26,6 +29,7 @@ class LoanRequest extends Model
 
     protected $casts = [
         'borrow_days' => 'integer',
+        'date_retrait' => 'date',
         'decided_at' => 'datetime',
     ];
 

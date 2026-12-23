@@ -7,6 +7,10 @@ use Illuminate\Support\Facades\Schedule;
 // conteneurs (verrou dans le cache partagé, CACHE_STORE=database).
 
 // Rappels aux lecteurs en retard (jours 1, 3, 7 puis chaque semaine)
+// Livres réservés jamais retirés : demande expirée / prêt annulé, exemplaire rendu au stock.
+// (Sans planificateur, la même chose est faite au plus une fois par heure quand on consulte les prêts.)
+Schedule::command('loans:expire-pickups')->dailyAt('00:30')->timezone('Africa/Casablanca');
+
 Schedule::command('loans:notify-late')
     ->dailyAt('09:00')
     ->timezone('Africa/Casablanca')

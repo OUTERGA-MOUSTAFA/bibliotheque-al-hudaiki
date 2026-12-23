@@ -16,6 +16,7 @@ class LoanRequestController extends Controller
     // Lecteur : ses demandes (les plus récentes d'abord)
     public function mine(Request $request)
     {
+        $this->loans->expirerSiBesoin();
         $demandes = $request->user()->loanRequests()
             ->with('book:id,titre,slug,image,stock,statut')
             ->latest()
@@ -32,13 +33,16 @@ class LoanRequestController extends Controller
         $validated = $request->validate([
             'book_id' => 'required|integer|exists:books,id',
             'borrow_days' => 'required|integer|min:1|max:365',
+            'date_retrait' => 'nullable|date_format:Y-m-d',
         ]);
 
-        $demande = $this->loans->demander($request->user()->id, $validated['book_id'], $validated['borrow_days']);
+        $demande = $this->loans->demander($request->user()->id, $validated['book_id'], $validated['borrow_days'], $validated['date_retrait'] ?? null);
 
         // La proposition de l'assistant pour ce livre est réglée : un « oui » plus tard ne la renverra pas
         $conversation = AiConversation::where('user_id', $request->user()->id)->first();
-        if ($conversation && (int) ($conversation->proposition['book_id'] ?? 0) === (int) $validated['book_id']) {
+        $proposition = $conversation?->proposition ?? [];
+        $livre = $proposition['data']['book_id'] ?? $proposition['book_id'] ?? 0;
+        if ($conversation && (int) $livre === (int) $validated['book_id']) {
             $conversation->update(['proposition' => null]);
         }
 
@@ -64,6 +68,8 @@ class LoanRequestController extends Controller
     // Admin : demandes en attente (par défaut) ou historique (?statut=tous)
     public function index(Request $request)
     {
+        $this->loans->expirerSiBesoin();
+
         $query = LoanRequest::with(['book:id,titre,slug,image,stock,statut,max_borrow_days', 'user:id,nom,prenom,telephone,statut', 'user.photo'])
             ->orderBy('created_at');
 
@@ -95,6 +101,7 @@ class LoanRequestController extends Controller
             'id' => $d->id,
             'statut' => $d->statut,
             'borrow_days' => $d->borrow_days,
+            'date_retrait' => $d->date_retrait?->toDateString(),
             'motif_refus' => $d->motif_refus,
             'created_at' => $d->created_at?->toIso8601String(),
             'decided_at' => $d->decided_at?->toIso8601String(),

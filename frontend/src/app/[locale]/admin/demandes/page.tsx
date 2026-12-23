@@ -82,6 +82,7 @@ export default function AdminLoanRequestsPage() {
                       </a>
                     )}
                     <p className="text-xs text-stone-500">{t('requested_on', { date: formatDate(r.created_at, locale) })} · {t('request_days', { count: r.borrow_days })}</p>
+                    {r.date_retrait && <p className="text-xs font-semibold text-gold-700">{t('pickup_planned', { date: formatDate(r.date_retrait, locale) })}</p>}
                     <p className={`text-xs font-semibold ${outOfStock ? 'text-coral-600' : 'text-brand-700'}`}>{t('stock')} : {r.book?.stock ?? 0}</p>
                   </div>
                 </div>

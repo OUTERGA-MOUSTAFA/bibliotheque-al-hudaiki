@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Str;
+use App\Services\CatalogueService;
 use App\Services\ImageUploader;
 
 class BookController extends Controller
@@ -68,27 +69,13 @@ class BookController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'titre' => 'required|string|max:255',
-            'description' => 'nullable|string|max:555',
-            'resume' => 'nullable|string|max:1200',
-            'nombre_pages' => 'nullable|integer|min:1',
-            'langue' => 'nullable|string|max:5',
-            'stock' => 'required|integer|min:0',
-            'max_borrow_days' => 'required|integer|min:1|max:365',
-            'age_restriction' => 'nullable|integer|min:0|max:120',
-            'categorie_id' => 'nullable|exists:categories,id',
-            'image' => self::REGLE_IMAGE,
-        ]);
+        // Mêmes règles et même création que l'assistant IA (CatalogueService)
+        $validated = $request->validate(CatalogueService::reglesLivre() + ['image' => self::REGLE_IMAGE]);
 
-        $validated['slug'] = $this->slugUnique($validated['titre']);
-        $validated['langue'] = $validated['langue'] ?? 'ar';
-        $validated['statut'] = $validated['stock'] > 0 ? 'disponible' : 'emprunte';
-        $validated['image'] = $request->hasFile('image')
-            ? $this->uploadImage($request->file('image'))
-            : Book::IMAGE_PAR_DEFAUT;
+        $image = $request->hasFile('image') ? $this->uploadImage($request->file('image')) : null;
+        $donnees = \Illuminate\Support\Arr::except($validated, 'image');
 
-        $book = $this->enregistrerAvecImage($validated, fn() => Book::create($validated));
+        $book = $this->enregistrerAvecImage(['image' => $image], fn() => app(CatalogueService::class)->creerLivre($donnees, $image));
 
         return response()->json($book->load('categorie'), 201);
     }

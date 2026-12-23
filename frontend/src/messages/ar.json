@@ -283,7 +283,10 @@
     "request_rejected": "مرفوض",
     "cancel_request": "إلغاء",
     "confirm_cancel_request": "إلغاء طلب الإعارة هذا؟",
-    "cancel_error": "تعذّر إلغاء الطلب."
+    "cancel_error": "تعذّر إلغاء الطلب.",
+    "pickup_planned": "الاستلام مقرر يوم {date}",
+    "to_pick_up_on": "للاستلام من المكتبة يوم {date}",
+    "request_expired": "منتهية"
   },
   "admin": {
     "dashboard": "لوحة التحكم",
@@ -465,7 +468,8 @@
       "en_attente": "قيد الانتظار",
       "approuvee": "تمت الموافقة",
       "refusee": "مرفوض",
-      "annulee": "ألغاه القارئ"
+      "annulee": "ألغاه القارئ",
+      "expiree": "منتهية (لم يُستلم في الوقت المحدد)"
     },
     "no_requests_any": "لا توجد طلبات حالياً.",
     "no_pending_requests": "لا توجد طلبات قيد الانتظار 🎉",
@@ -473,7 +477,12 @@
     "image_too_large": "الصورة كبيرة جداً: 5 ميغابايت كحد أقصى.",
     "change_image": "تغيير الصورة",
     "keep_current_image": "الإبقاء على الصورة الحالية",
-    "image_formats_hint": "JPG أو PNG أو WebP · 5 ميغابايت كحد أقصى · يفضَّل عمودية بعرض 800 بكسل أو أكثر."
+    "image_formats_hint": "JPG أو PNG أو WebP · 5 ميغابايت كحد أقصى · يفضَّل عمودية بعرض 800 بكسل أو أكثر.",
+    "loan_picked_up": "تم تسجيل الاستلام",
+    "mark_picked_up": "تم استلام الكتاب",
+    "to_pick_up_on": "للاستلام يوم {date}",
+    "cancelled_after": "يُلغى تلقائياً إن لم يُستلم قبل {date}",
+    "pickup_planned": "الاستلام مقرر يوم {date}"
   },
   "footer": {
     "rights": "جميع الحقوق محفوظة",
@@ -672,7 +681,7 @@
     "close": "إغلاق",
     "new_chat": "محادثة جديدة",
     "subtitle_reader": "ابحث عن كتاب واطلبه بسؤال واحد",
-    "subtitle_admin": "الفهرس، الطلبات، الإعارات والإحصائيات",
+    "subtitle_admin": "الطلبات، الاستلام، الفهرس والإحصائيات",
     "welcome": "مرحباً {name} 👋 يمكنني البحث عن الكتب لك، والتحقق من توفرها، وتجهيز طلب الإعارة. عمّا تبحث؟",
     "suggest_recommend": "اقترح عليّ كتاباً",
     "suggest_available_ar": "كتب عربية متوفرة",
@@ -742,6 +751,9 @@
     "read_aloud": "استمع",
     "stop_reading": "إيقاف القراءة",
     "follow_request": "تابع طلبي ←",
-    "thinking_slow": "أتحقق من الفهرس والمخزون، بضع ثوانٍ أخرى…"
+    "thinking_slow": "أتحقق من الفهرس والمخزون، بضع ثوانٍ أخرى…",
+    "pickup_on": "الاستلام: {date}",
+    "suggest_admin_pickups": "كتب في انتظار الاستلام",
+    "suggest_admin_add_book": "إضافة كتاب إلى الفهرس"
   }
 }

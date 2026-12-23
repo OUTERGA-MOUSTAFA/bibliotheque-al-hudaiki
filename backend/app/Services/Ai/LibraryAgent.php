@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\Log;
 class LibraryAgent
 {
     // Intentions pour lesquelles on cherche des livres avant de répondre
-    private const AVEC_RECHERCHE = ['search_books', 'book_details', 'request_book'];
+    // (admin_catalog : les livres proches aident à trouver le bon livre à archiver et à repérer un doublon)
+    private const AVEC_RECHERCHE = ['search_books', 'book_details', 'request_book', 'admin_catalog'];
 
     // Salutations, remerciements, hors sujet : réponse directe en un seul appel, sans outils (plus rapide)
     private const SANS_OUTILS = ['smalltalk', 'out_of_scope'];
@@ -37,6 +38,8 @@ class LibraryAgent
     {
         $debut = microtime(true);
         $admin = $user->hasRole('admin');
+        // Retraits manqués (au plus une fois par heure) : l'assistant ne parle jamais d'un prêt déjà expiré
+        $this->loans->expirerSiBesoin();
         $conversation = $this->memoire->conversation($user);
         $memoire = $this->memoire->bloc($conversation, $user, $admin);
 
@@ -125,9 +128,6 @@ class LibraryAgent
             // Un lecteur ne peut pas obtenir une intention admin, même si le modèle se trompe
             if (! $admin && str_starts_with($intention, 'admin_')) {
                 $intention = 'out_of_scope';
-            }
-            if ($admin && $intention === 'confirm_request') {
-                $intention = 'smalltalk';
             }
 
             return [

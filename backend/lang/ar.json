@@ -84,5 +84,15 @@
     "Je n'ai pas compris le message vocal. Réessayez en parlant plus près du micro.": "لم أفهم الرسالة الصوتية. حاول مرة أخرى بالتحدث قرب الميكروفون.",
     "Ce fichier n'est pas un enregistrement audio.": "هذا الملف ليس تسجيلاً صوتياً.",
     "Le message vocal n'a pas pu être lu. Réessayez, ou écrivez votre question.": "تعذّرت قراءة الرسالة الصوتية. أعد المحاولة أو اكتب سؤالك.",
-    "L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes.": "وصل المساعد إلى حد الاستخدام المسموح. أعد المحاولة بعد بضع دقائق."
+    "L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes.": "وصل المساعد إلى حد الاستخدام المسموح. أعد المحاولة بعد بضع دقائق.",
+    "Retrait enregistré": "تم تسجيل استلام الكتاب",
+    "Date de retrait invalide.": "تاريخ الاستلام غير صالح.",
+    "La date de retrait est déjà passée.": "تاريخ الاستلام قد مضى.",
+    "Le retrait doit avoir lieu dans les :max prochains jours.": "يجب أن يتم الاستلام خلال الأيام :max القادمة.",
+    "La bibliothèque est fermée ce jour-là.": "المكتبة مغلقة في ذلك اليوم.",
+    "Ce livre a déjà été retiré.": "تم استلام هذا الكتاب من قبل.",
+    "Non traitée avant la date de retrait.": "لم تُعالج قبل تاريخ الاستلام.",
+    "Livre non retiré à temps.": "لم يُستلم الكتاب في الوقت المحدد.",
+    "Nombre d'exemplaires invalide (1 à :max).": "عدد النسخ غير صالح (من 1 إلى :max).",
+    "Ce livre est déjà archivé.": "هذا الكتاب مؤرشف من قبل."
 }

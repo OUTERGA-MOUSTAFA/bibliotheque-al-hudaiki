@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import Image from 'next/image';
-import { Loader2, CheckCircle, Trash2, Phone } from 'lucide-react';
+import { Loader2, CheckCircle, Trash2, Phone, PackageCheck, CalendarClock } from 'lucide-react';
+import UserAvatar from '@/components/account/UserAvatar';
 import { api, apiErrorMessage } from '@/lib/api';
 import type { AdminLoan } from '@/types';
 
@@ -27,6 +28,17 @@ export default function AdminLoansPage() {
     try {
       await api.post(`/admin/loans/${id}/return`);
       toast.success(t('loan_returned'));
+      fetchLoans();
+    } catch (err) {
+      toast.error(apiErrorMessage(err, t('save_error')));
+    }
+  };
+
+  // Le lecteur est venu chercher le livre réservé (sinon le prêt est annulé après le délai de grâce)
+  const pickedUp = async (id: number) => {
+    try {
+      await api.post(`/admin/loans/${id}/picked-up`);
+      toast.success(t('loan_picked_up'));
       fetchLoans();
     } catch (err) {
       toast.error(apiErrorMessage(err, t('save_error')));
@@ -59,13 +71,11 @@ export default function AdminLoansPage() {
       {loans.length ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {loans.map((loan) => {
-            const isLate = loan.jours_retard > 0;
+            const isLate = !loan.a_retirer && loan.jours_retard > 0;
             return (
-              <div key={loan.id} className={`bg-white rounded-2xl shadow-soft border-2 p-5 ${isLate ? 'border-coral-200' : 'border-stone-200'}`}>
+              <div key={loan.id} className={`bg-white rounded-2xl shadow-soft border-2 p-5 ${isLate ? 'border-coral-200' : loan.a_retirer ? 'border-gold-200' : 'border-stone-200'}`}>
                 <div className="flex items-start gap-4 mb-4">
-                  <div className="w-14 h-14 rounded-full bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center text-white font-bold shrink-0">
-                    {loan.lecteur?.prenom?.[0]}{loan.lecteur?.nom?.[0]}
-                  </div>
+                  <UserAvatar user={loan.lecteur ?? {}} size={56} />
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-stone-900 truncate">
                       {loan.lecteur ? `${loan.lecteur.prenom} ${loan.lecteur.nom}` : t('deleted_user')}
@@ -92,6 +102,13 @@ export default function AdminLoansPage() {
                   </div>
                 </div>
 
+                {loan.a_retirer && (
+                  <div className="bg-gold-50 border border-gold-200 rounded-xl p-3 mb-4 text-xs text-gold-800 space-y-0.5">
+                    <p className="font-semibold flex items-center gap-1.5"><CalendarClock size={14} /> {t('to_pick_up_on', { date: dateFormat.format(new Date(loan.date_pret)) })}</p>
+                    {loan.annule_apres && <p>{t('cancelled_after', { date: dateFormat.format(new Date(loan.annule_apres)) })}</p>}
+                  </div>
+                )}
+
                 {isLate && (
                   <div className="bg-coral-50 border border-coral-200 rounded-xl p-3 mb-4 text-xs text-coral-700 font-semibold">
                     ⚠️ {t('days_late', { count: loan.jours_retard })}
@@ -99,12 +116,21 @@ export default function AdminLoansPage() {
                 )}
 
                 <div className="flex gap-2">
+                  {loan.a_retirer ? (
+                  <button
+                    onClick={() => pickedUp(loan.id)}
+                    className="flex-1 bg-gold-500 hover:bg-gold-600 text-white py-2.5 rounded-xl font-semibold text-sm transition flex items-center justify-center gap-2"
+                  >
+                    <PackageCheck size={16} /> {t('mark_picked_up')}
+                  </button>
+                  ) : (
                   <button
                     onClick={() => returnBook(loan.id)}
                     className="flex-1 bg-brand-600 hover:bg-brand-700 text-white py-2.5 rounded-xl font-semibold text-sm transition flex items-center justify-center gap-2"
                   >
                     <CheckCircle size={16} /> {t('mark_returned')}
                   </button>
+                  )}
                   <button
                     onClick={() => deleteLoan(loan.id)}
                     className="p-2.5 rounded-xl hover:bg-coral-50 text-coral-600 transition border border-stone-200"

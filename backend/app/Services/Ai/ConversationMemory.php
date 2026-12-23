@@ -62,7 +62,7 @@ class ConversationMemory
         }
 
         if ($p = $this->propositionValide($c)) {
-            $lignes[] = "Pending proposal (shown with a Confirm button, waiting for the user's yes): book #{$p['book_id']} {$p['titre']} for {$p['borrow_days']} days.";
+            $lignes[] = "Pending action (prepared and checked, waiting for the user's yes in the chat): {$p['resume']}.";
         }
 
         if (! $admin) {
@@ -71,18 +71,30 @@ class ConversationMemory
             $demandes = $user->loanRequests()->enAttente()->count();
             $lignes[] = "Reader status now: {$enCours} active loan(s), {$retards} late, {$demandes} pending request(s), max 3 at a time.";
         } else {
-            $lignes[] = 'Library now: ' . LoanRequest::enAttente()->count() . ' request(s) waiting for a decision.';
+            $lignes[] = 'Library now: ' . LoanRequest::enAttente()->count() . ' request(s) waiting for a decision, '
+                . \App\Models\Loan::aRetirer()->count() . ' approved book(s) not picked up yet.';
         }
 
         return implode("\n\n", $lignes) ?: '(new conversation)';
     }
 
-    // Proposition encore valable (30 minutes) ou null
+    // Action en attente du « oui », encore valable (30 minutes), ou null.
+    // Forme : ['action' => ..., 'data' => [...], 'resume' => texte lisible, 'at' => date ISO]
     public function propositionValide(AiConversation $c): ?array
     {
         $p = $c->proposition;
+        if (! $p || ! isset($p['at']) || now()->diffInMinutes($p['at'], true) > 30) {
+            return null;
+        }
 
-        return $p && isset($p['at']) && now()->diffInMinutes($p['at'], true) <= 30 ? $p : null;
+        // Ancienne forme (avant les actions admin) : une demande d'emprunt
+        if (! isset($p['action']) && isset($p['book_id'])) {
+            $p = ['action' => 'loan_request', 'at' => $p['at'],
+                'data' => ['book_id' => $p['book_id'], 'titre' => $p['titre'] ?? '', 'borrow_days' => $p['borrow_days'] ?? 14],
+                'resume' => "borrow request for book #{$p['book_id']} " . ($p['titre'] ?? '') . ' for ' . ($p['borrow_days'] ?? 14) . ' days'];
+        }
+
+        return isset($p['action'], $p['data']) ? $p + ['resume' => $p['action']] : null;
     }
 
     // Enregistre l'échange, puis résume les vieux messages après l'envoi de la réponse

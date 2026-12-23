@@ -16,7 +16,7 @@ interface Loan {
   date_pret: string;
   date_retour_prevue: string;
   date_retour_reelle?: string;
-  statut: 'en cours' | 'en retard' | 'retourné';
+  statut: 'en cours' | 'en retard' | 'retourné' | 'à retirer';
   jours_restants: number | null;
   jours_retard: number | null;
 }
@@ -46,7 +46,7 @@ export default function MyLoansPage() {
     }
   };
 
-  const visibleRequests = requests.filter((r) => r.statut === 'en_attente' || r.statut === 'refusee').slice(0, 6);
+  const visibleRequests = requests.filter((r) => ['en_attente', 'refusee', 'expiree'].includes(r.statut)).slice(0, 6);
 
   return (
     <ProtectedRoute>
@@ -65,13 +65,14 @@ export default function MyLoansPage() {
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-stone-900 truncate">{r.book?.titre}</p>
                     <p className="text-xs text-stone-500">{formatDate(r.created_at, locale)} · {t('request_days', { count: r.borrow_days })}</p>
+                    {r.date_retrait && <p className="text-xs text-stone-700">{t('pickup_planned', { date: formatDate(r.date_retrait, locale) })}</p>}
                     {r.statut === 'en_attente' ? (
                       <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 bg-gold-50 text-gold-700 rounded-full">
                         <Hourglass size={12} /> {t('request_pending')}
                       </span>
                     ) : (
                       <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 bg-coral-50 text-coral-700 rounded-full">
-                        <XCircle size={12} /> {t('request_rejected')}{r.motif_refus ? ` — ${r.motif_refus}` : ''}
+                        <XCircle size={12} /> {r.statut === 'expiree' ? t('request_expired') : t('request_rejected')}{r.motif_refus ? ` — ${r.motif_refus}` : ''}
                       </span>
                     )}
                   </div>
@@ -113,7 +114,11 @@ export default function MyLoansPage() {
                     </div>
 
                     <div className="mt-3">
-                      {isReturned ? (
+                      {loan.statut === 'à retirer' ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 bg-gold-50 text-gold-700 rounded-full">
+                          <Calendar size={14} /> {t('to_pick_up_on', { date: formatDate(loan.date_pret, locale) })}
+                        </span>
+                      ) : isReturned ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 bg-stone-100 text-stone-600 rounded-full">
                           <CheckCircle size={14} /> {t('returned')} · {formatDate(loan.date_retour_reelle, locale)}
                         </span>

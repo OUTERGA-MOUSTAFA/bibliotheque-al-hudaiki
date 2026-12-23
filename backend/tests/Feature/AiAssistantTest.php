@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AiAction;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\Book;
@@ -10,6 +11,7 @@ use App\Models\LoanRequest;
 use App\Models\User;
 use App\Services\Ai\BookRetriever;
 use App\Services\Ai\Prompts;
+use App\Services\LoanService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -123,24 +125,32 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Bonjour'])->assertUnauthorized();
     }
 
-    public function test_le_lecteur_recoit_un_bouton_de_confirmation_sans_rien_emprunter(): void
+    private static function demain(): string
+    {
+        return LoanService::aujourdhui()->addDay()->toDateString();
+    }
+
+    public function test_le_lecteur_prepare_sa_demande_sans_rien_envoyer_ni_bouton(): void
     {
         $book = Book::factory()->create(['titre' => 'Contes du Souss', 'stock' => 2, 'max_borrow_days' => 21]);
-        Sanctum::actingAs($this->lecteur());
+        $lecteur = $this->lecteur();
+        Sanctum::actingAs($lecteur);
         $this->fakeGemini([
-            self::appel('propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10]),
-            [['text' => 'Votre demande est prête : cliquez sur **Confirmer la demande**.']],
+            self::appel('propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10, 'pickup_date' => self::demain()]),
+            [['text' => 'Retrait demain, 10 jours. Je l\'envoie ?']],
         ], ['intent' => 'request_book', 'search_query' => 'Contes du Souss']);
 
-        $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours'])
+        $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours, je passe demain'])
             ->assertOk()
-            ->assertJsonPath('reply', 'Votre demande est prête : cliquez sur **Confirmer la demande**.')
-            ->assertJsonPath('actions.0.type', 'confirm_request')
-            ->assertJsonPath('actions.0.book_id', $book->id)
-            ->assertJsonPath('actions.0.borrow_days', 10)
+            ->assertJsonPath('reply', 'Retrait demain, 10 jours. Je l\'envoie ?')
+            // Plus de bouton « Confirmer » : la confirmation se fait par un « oui » dans la conversation
+            ->assertJsonCount(0, 'actions')
             ->assertJsonPath('books.0.id', $book->id);
 
-        // L'assistant n'a rien créé : c'est le clic du lecteur, puis l'admin, qui décident
+        // L'action est retenue côté serveur, rien n'est créé
+        $proposition = AiConversation::where('user_id', $lecteur->id)->value('proposition');
+        $this->assertSame('loan_request', $proposition['action']);
+        $this->assertSame(['book_id' => $book->id, 'titre' => 'Contes du Souss', 'borrow_days' => 10, 'date_retrait' => self::demain()], $proposition['data']);
         $this->assertSame(0, LoanRequest::count());
         $this->assertSame(0, Loan::count());
         $this->assertSame(2, $book->fresh()->stock);
@@ -155,9 +165,47 @@ class AiAssistantTest extends TestCase
         $suite = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), config('ai.gemini.chat_model')))->last();
         $contents = $suite['contents'];
         $this->assertSame('sig-propose_book_request', $contents[count($contents) - 2]['parts'][0]['thoughtSignature']);
-        $this->assertSame('awaiting_user_confirmation', $contents[count($contents) - 1]['parts'][0]['functionResponse']['response']['result']['status']);
+        $resultat = $contents[count($contents) - 1]['parts'][0]['functionResponse']['response']['result'];
+        $this->assertSame('awaiting_user_confirmation', $resultat['status']);
+        $this->assertSame(LoanService::aujourdhui()->addDays(11)->toDateString(), $resultat['return_by']);
         // La réponse reprend l'id de l'appel (exigé par Gemini 3.6)
         $this->assertSame('appel-propose_book_request', $contents[count($contents) - 1]['parts'][0]['functionResponse']['id']);
+        // Le prompt contient le calendrier : le modèle n'a pas à calculer les dates
+        $this->assertStringContainsString(self::demain() . ' ', $suite['systemInstruction']['parts'][0]['text']);
+    }
+
+    public function test_sans_jour_de_retrait_l_assistant_le_demande(): void
+    {
+        $book = Book::factory()->create(['stock' => 2]);
+        $lecteur = $this->lecteur();
+        Sanctum::actingAs($lecteur);
+        $this->fakeGemini([self::appel('propose_book_request', ['book_id' => $book->id]), [['text' => 'Quel jour passerez-vous ?']]], ['intent' => 'request_book']);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Je le veux'])->assertOk();
+
+        $resultat = collect($this->envoyees)->last()['contents'];
+        $this->assertSame('need_pickup_date', end($resultat)['parts'][0]['functionResponse']['response']['result']['status']);
+        $this->assertNull(AiConversation::where('user_id', $lecteur->id)->value('proposition'));
+    }
+
+    public function test_jour_de_retrait_hors_regles_refuse(): void
+    {
+        config(['library.closed_days' => [strtolower(LoanService::aujourdhui()->addDays(2)->englishDayOfWeek)]]);
+        $book = Book::factory()->create(['stock' => 2]);
+        Sanctum::actingAs($this->lecteur());
+        $dates = [
+            LoanService::aujourdhui()->subDay()->toDateString() => 'La date de retrait est déjà passée.',
+            LoanService::aujourdhui()->addDays(8)->toDateString() => 'Le retrait doit avoir lieu dans les 7 prochains jours.',
+            LoanService::aujourdhui()->addDays(2)->toDateString() => 'La bibliothèque est fermée ce jour-là.',
+            '13/03/2031' => 'Date de retrait invalide.',
+        ];
+        $this->fakeGemini(array_merge(...array_map(fn($d) => [self::appel('propose_book_request', ['book_id' => $book->id, 'pickup_date' => $d]), [['text' => 'Autre jour ?']]], array_keys($dates))));
+
+        foreach ($dates as $date => $raison) {
+            $this->postJson('/api/assistant/chat', ['message' => "je passe le {$date}"])->assertOk();
+            $resultat = collect($this->envoyees)->last()['contents'];
+            $this->assertSame(['status' => 'invalid_pickup_date', 'reason' => $raison], array_intersect_key(end($resultat)['parts'][0]['functionResponse']['response']['result'], ['status' => 1, 'reason' => 1]));
+        }
     }
 
     public function test_un_livre_sans_stock_n_obtient_pas_de_bouton(): void
@@ -190,13 +238,14 @@ class AiAssistantTest extends TestCase
         Sanctum::actingAs($this->admin());
         $this->fakeGemini([self::appel('list_pending_requests'), [['text' => '2 demandes.']]], ['intent' => 'admin_requests']);
 
-        $this->postJson('/api/assistant/chat', ['message' => 'Demandes en attente ?'])
-            ->assertOk()
-            ->assertJsonPath('actions.0.type', 'review_request')
-            ->assertJsonPath('actions.0.can_approve', false)
-            ->assertJsonPath('actions.1.can_approve', true)
-            // Le modèle ne reçoit que le prénom et l'initiale du lecteur
-            ->assertJsonPath('actions.0.lecteur', 'Lecteur T.');
+        $this->postJson('/api/assistant/chat', ['message' => 'Demandes en attente ?'])->assertOk()->assertJsonCount(0, 'actions');
+
+        $contents = collect($this->envoyees)->last()['contents'];
+        $resultat = end($contents)['parts'][0]['functionResponse']['response']['result'];
+        $this->assertSame([false, true], array_column($resultat['requests'], 'can_approve_now'));
+        $this->assertSame('Livre indisponible.', $resultat['requests'][0]['blocking_reason']);
+        // Le modèle ne reçoit que le prénom et l'initiale du lecteur
+        $this->assertSame('Lecteur T.', $resultat['requests'][0]['reader']);
 
         // Rien n'est approuvé par l'assistant lui-même
         $this->assertSame(2, LoanRequest::enAttente()->count());
@@ -311,21 +360,26 @@ class AiAssistantTest extends TestCase
         Sanctum::actingAs($this->lecteur());
         $this->analyses = [['intent' => 'request_book'], ['intent' => 'confirm_request']];
         $this->fakeGemini([
-            self::appel('propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10]),
+            self::appel('propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10, 'pickup_date' => self::demain()]),
             [['text' => 'Je confirme la demande pour 10 jours ?']],
-            self::appel('submit_book_request', ['book_id' => $book->id]),
+            // Le modèle essaie de changer de livre au moment du « oui » : ignoré, c'est l'action retenue qui part
+            self::appel('confirm_action', ['book_id' => 999]),
             [['text' => 'C\'est envoyé !']],
         ]);
 
-        $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours'])->assertOk();
+        $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours, je passe demain'])->assertOk();
         $this->assertSame(0, LoanRequest::count());
 
         $this->postJson('/api/assistant/chat', ['message' => 'واخا، صيفطها'])
             ->assertOk()
-            ->assertJsonPath('actions.0.type', 'request_created');
+            ->assertJsonPath('actions.0.type', 'request_created')
+            ->assertJsonPath('actions.0.date_retrait', self::demain());
 
         $demande = LoanRequest::sole();
-        $this->assertSame([$book->id, 10, 'en_attente'], [$demande->book_id, $demande->borrow_days, $demande->statut]);
+        $this->assertSame([$book->id, 10, 'en_attente', self::demain()], [$demande->book_id, $demande->borrow_days, $demande->statut, $demande->date_retrait->toDateString()]);
+        // Journalisée, et l'action retenue est consommée (un 2e « oui » ne renvoie rien)
+        $this->assertSame('loan_request', AiAction::sole()->action);
+        $this->assertNull(AiConversation::where('user_id', $demande->user_id)->value('proposition'));
         // Le stock ne bouge qu'à l'approbation de l'admin
         $this->assertSame(1, $book->fresh()->stock);
     }
@@ -337,9 +391,9 @@ class AiAssistantTest extends TestCase
         // Le modèle tente d'envoyer alors que l'utilisateur pose une question (pas un « oui »)
         $this->analyses = [['intent' => 'request_book'], ['intent' => 'book_details']];
         $this->fakeGemini([
-            self::appel('propose_book_request', ['book_id' => $book->id]),
+            self::appel('propose_book_request', ['book_id' => $book->id, 'pickup_date' => self::demain()]),
             [['text' => 'Je confirme ?']],
-            self::appel('submit_book_request', ['book_id' => $book->id]),
+            self::appel('confirm_action'),
             [['text' => 'Pas encore.']],
         ]);
 
@@ -354,7 +408,7 @@ class AiAssistantTest extends TestCase
         $book = Book::factory()->create(['stock' => 1]);
         Sanctum::actingAs($this->lecteur());
         $this->analyses = [['intent' => 'confirm_request']];
-        $this->fakeGemini([self::appel('submit_book_request', ['book_id' => $book->id]), [['text' => '…']]]);
+        $this->fakeGemini([self::appel('confirm_action'), [['text' => '…']]]);
 
         $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
         $this->assertSame(0, LoanRequest::count());
@@ -608,16 +662,15 @@ class AiAssistantTest extends TestCase
                 return Http::response(self::openai(json_encode(['intent' => 'request_book', 'language' => 'fr', 'search_query' => 'Contes du Souss', 'only_available' => false])));
             }
             return Http::response(++$tourGroq === 1
-                ? self::openai(null, 'propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10])
-                : self::openai('Demande prête : cliquez sur **Confirmer la demande**.'));
+                ? self::openai(null, 'propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10, 'pickup_date' => self::demain()])
+                : self::openai('Demande prête : je l\'envoie ?'));
         });
 
         $this->postJson('/api/assistant/chat', ['message' => 'Je veux Contes du Souss pour 10 jours'])
             ->assertOk()
-            ->assertJsonPath('reply', 'Demande prête : cliquez sur **Confirmer la demande**.')
+            ->assertJsonPath('reply', 'Demande prête : je l\'envoie ?')
             ->assertJsonPath('intent', 'request_book')
-            ->assertJsonPath('actions.0.type', 'confirm_request')
-            ->assertJsonPath('actions.0.book_id', $book->id);
+            ->assertJsonCount(0, 'actions');
 
         $groq = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'api.groq.com'))->values();
         $this->assertCount(3, $groq); // analyse + 2 tours d'outils
@@ -712,5 +765,192 @@ class AiAssistantTest extends TestCase
 
         config(['ai.providers' => ['groq', 'gemini', 'inconnu'], 'ai.groq.api_key' => 'x']);
         $this->assertSame(['groq', 'gemini'], \App\Services\Ai\ChaineDeModeles::configures());
+    }
+
+    // ───────────── Actions faites par l'agent après le « oui » (admin et lecteur) ─────────────
+
+    /**
+     * Pour chaque étape [outil, args, intention] : préparer, puis « oui » → confirm_action.
+     * (Un seul Http::fake pour tout le test : un second ne remplacerait pas le premier.)
+     * Renvoie la réponse du dernier « oui ».
+     */
+    private function preparerPuisConfirmer(User $user, array ...$etapes): \Illuminate\Testing\TestResponse
+    {
+        Sanctum::actingAs($user);
+        $this->analyses = [];
+        $reponses = [];
+        foreach ($etapes as [$outil, $args, $intention]) {
+            $this->analyses[] = ['intent' => $intention];
+            $this->analyses[] = ['intent' => 'confirm_request'];
+            array_push($reponses, self::appel($outil, $args), [['text' => 'Je confirme ?']], self::appel('confirm_action'), [['text' => 'Fait.']]);
+        }
+        $this->fakeGemini($reponses);
+
+        foreach ($etapes as $etape) {
+            $this->postJson('/api/assistant/chat', ['message' => 'demande'])->assertOk();
+            $derniere = $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
+            $this->assertSame('done', $this->dernierResultat()['status'], json_encode($this->dernierResultat()));
+        }
+
+        return $derniere;
+    }
+
+    private function dernierResultat(): array
+    {
+        $contents = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), config('ai.gemini.chat_model')))->last()['contents'];
+
+        return end($contents)['parts'][0]['functionResponse']['response']['result'];
+    }
+
+    public function test_l_admin_approuve_une_demande_dans_le_chat(): void
+    {
+        $book = Book::factory()->create(['stock' => 2]);
+        $lecteur = $this->lecteur();
+        $retrait = LoanService::aujourdhui()->addDays(3)->toDateString();
+        $demande = LoanRequest::create(['user_id' => $lecteur->id, 'book_id' => $book->id, 'borrow_days' => 10, 'date_retrait' => $retrait]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_approve_request', ['request_id' => $demande->id], 'admin_requests']);
+
+        $demande->refresh();
+        $this->assertSame(LoanRequest::APPROUVEE, $demande->statut);
+        // Le prêt commence le jour de retrait (retour = retrait + durée) et reste « à retirer »
+        $loan = $demande->loan;
+        $this->assertSame($retrait, $loan->date_pret->toDateString());
+        $this->assertSame(LoanService::aujourdhui()->addDays(13)->toDateString(), $loan->date_retour_prevue->toDateString());
+        $this->assertNull($loan->retire_at);
+        $this->assertSame(1, $book->fresh()->stock);
+        $this->assertSame(['approve_request', ['request_id' => $demande->id]], [AiAction::sole()->action, AiAction::sole()->data]);
+    }
+
+    public function test_une_demande_impossible_n_est_meme_pas_preparee(): void
+    {
+        $book = Book::factory()->create(['stock' => 0, 'statut' => 'emprunte']);
+        $demande = LoanRequest::create(['user_id' => $this->lecteur()->id, 'book_id' => $book->id, 'borrow_days' => 7]);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->fakeGemini([self::appel('prepare_approve_request', ['request_id' => $demande->id]), [['text' => 'Pas de stock.']]], ['intent' => 'admin_requests']);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'accepte'])->assertOk();
+
+        $this->assertSame(['not_possible', 'Livre indisponible.'], [$this->dernierResultat()['status'], $this->dernierResultat()['reason']]);
+        $this->assertNull(AiConversation::where('user_id', $admin->id)->value('proposition'));
+    }
+
+    public function test_l_admin_refuse_avec_un_motif(): void
+    {
+        $demande = LoanRequest::create(['user_id' => $this->lecteur()->id, 'book_id' => Book::factory()->create()->id, 'borrow_days' => 7]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_reject_request', ['request_id' => $demande->id, 'reason' => 'Livre réservé pour une classe'], 'admin_requests']);
+
+        $this->assertSame([LoanRequest::REFUSEE, 'Livre réservé pour une classe'], [$demande->fresh()->statut, $demande->fresh()->motif_refus]);
+    }
+
+    public function test_l_admin_cree_une_categorie_bilingue_puis_un_livre_dedans(): void
+    {
+        // La catégorie créée au 1er tour aura l'id suivant
+        $id = (int) DB::table('categories')->max('id') + 1;
+        $this->preparerPuisConfirmer($this->admin(),
+            ['prepare_create_category', ['nom_fr' => 'Poésie', 'nom_ar' => 'شعر'], 'admin_catalog'],
+            ['prepare_create_book', ['titre' => 'ديوان الأطلس', 'langue' => 'ar', 'stock' => 3, 'categorie_id' => $id], 'admin_catalog'],
+        )->assertJsonPath('books.0.titre', 'ديوان الأطلس');
+
+        $categorie = \App\Models\Category::where('nom_fr', 'Poésie')->sole();
+        $this->assertSame([$id, 'شعر', 'poesie', 'actif'], [$categorie->id, $categorie->nom_ar, $categorie->slug, $categorie->statut]);
+
+        $book = Book::where('titre', 'ديوان الأطلس')->sole();
+        $this->assertSame(['ar', 3, $categorie->id, 14, 'disponible'], [$book->langue, $book->stock, $book->categorie_id, $book->max_borrow_days, $book->statut]);
+        $this->assertSame(Book::IMAGE_PAR_DEFAUT, $book->image);
+    }
+
+    public function test_un_livre_invalide_ou_une_categorie_en_double_ne_sont_pas_prepares(): void
+    {
+        \App\Models\Category::factory()->create(['nom_fr' => 'Romans', 'nom_ar' => 'روايات']);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->fakeGemini([
+            self::appel('prepare_create_book', ['titre' => 'X', 'langue' => 'de', 'stock' => -2]), [['text' => 'Erreur.']],
+            self::appel('prepare_create_category', ['nom_fr' => 'romans', 'nom_ar' => 'رواية']), [['text' => 'Existe.']],
+        ], ['intent' => 'admin_catalog']);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'ajoute'])->assertOk();
+        $this->assertSame('invalid', $this->dernierResultat()['status']);
+        $this->assertArrayHasKey('stock', $this->dernierResultat()['errors']);
+        $this->assertArrayHasKey('langue', $this->dernierResultat()['errors']);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'catégorie'])->assertOk();
+        $this->assertSame('not_possible', $this->dernierResultat()['status']);
+        $this->assertNull(AiConversation::where('user_id', $admin->id)->value('proposition'));
+    }
+
+    public function test_l_admin_ajoute_des_exemplaires_et_archive_un_livre(): void
+    {
+        $admin = $this->admin();
+        $book = Book::factory()->create(['stock' => 0, 'statut' => 'emprunte']);
+        $this->preparerPuisConfirmer($admin,
+            ['prepare_add_copies', ['book_id' => $book->id, 'copies' => 4], 'admin_catalog'],
+            ['prepare_archive_book', ['book_id' => $book->id], 'admin_catalog'],
+        );
+        $this->assertSame(4, $book->fresh()->stock);
+        // « Supprimer » = archiver : le livre reste en base, restaurable
+        $this->assertSame('archive', $book->fresh()->statut);
+        $this->assertNull($book->fresh()->deleted_at);
+        $this->assertSame(['add_copies', 'archive_book'], AiAction::orderBy('id')->pluck('action')->all());
+    }
+
+    public function test_l_admin_note_qu_un_lecteur_a_retire_son_livre(): void
+    {
+        $book = Book::factory()->create(['stock' => 1]);
+        $loan = Loan::create(['book_id' => $book->id, 'user_id' => $this->lecteur()->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(7), 'retire_at' => null]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_mark_picked_up', ['loan_id' => $loan->id], 'admin_loans']);
+
+        $this->assertNotNull($loan->fresh()->retire_at);
+    }
+
+    public function test_le_lecteur_annule_sa_demande_dans_le_chat(): void
+    {
+        $lecteur = $this->lecteur();
+        $demande = LoanRequest::create(['user_id' => $lecteur->id, 'book_id' => Book::factory()->create()->id, 'borrow_days' => 7]);
+
+        $this->preparerPuisConfirmer($lecteur, ['prepare_cancel_request', ['request_id' => $demande->id], 'my_account']);
+
+        $this->assertSame(LoanRequest::ANNULEE, $demande->fresh()->statut);
+    }
+
+    public function test_un_lecteur_ne_peut_jamais_executer_une_action_admin(): void
+    {
+        $lecteur = $this->lecteur();
+        $demande = LoanRequest::create(['user_id' => $lecteur->id, 'book_id' => Book::factory()->create(['stock' => 3])->id, 'borrow_days' => 7]);
+        // Action admin glissée dans sa conversation (ex. données altérées) : refusée quand même
+        $this->app->make(\App\Services\Ai\ConversationMemory::class)->conversation($lecteur)
+            ->update(['proposition' => ['action' => 'approve_request', 'data' => ['request_id' => $demande->id], 'resume' => 'x', 'at' => now()->toIso8601String()]]);
+        Sanctum::actingAs($lecteur);
+        $this->analyses = [['intent' => 'confirm_request']];
+        $this->fakeGemini([self::appel('confirm_action'), [['text' => '…']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
+
+        $this->assertSame('This action is not allowed for this user.', $this->dernierResultat()['reason']);
+        $this->assertSame(LoanRequest::EN_ATTENTE, $demande->fresh()->statut);
+        // Et les outils prepare_* admin n'existent pas pour lui
+        $this->assertNotContains('prepare_approve_request', collect((new \App\Services\Ai\AgentTools($lecteur, false, app(BookRetriever::class), app(LoanService::class)))->declarations())->pluck('name'));
+    }
+
+    public function test_sans_oui_l_action_admin_n_est_pas_executee(): void
+    {
+        $book = Book::factory()->create(['stock' => 1]);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->analyses = [['intent' => 'admin_catalog'], ['intent' => 'admin_stats']];
+        $this->fakeGemini([
+            self::appel('prepare_archive_book', ['book_id' => $book->id]), [['text' => 'Je confirme ?']],
+            self::appel('confirm_action'), [['text' => '…']],
+        ]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'supprime ce livre'])->assertOk();
+        $this->postJson('/api/assistant/chat', ['message' => 'combien de livres en tout ?'])->assertOk();
+
+        $this->assertSame('not_done', $this->dernierResultat()['status']);
+        $this->assertSame('disponible', $book->fresh()->statut);
     }
 }

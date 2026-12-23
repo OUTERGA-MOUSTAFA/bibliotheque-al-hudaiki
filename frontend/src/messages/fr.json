@@ -283,7 +283,10 @@
     "request_rejected": "Refusée",
     "cancel_request": "Annuler",
     "confirm_cancel_request": "Annuler cette demande d’emprunt ?",
-    "cancel_error": "Impossible d’annuler la demande."
+    "cancel_error": "Impossible d’annuler la demande.",
+    "pickup_planned": "Retrait prévu le {date}",
+    "to_pick_up_on": "À retirer à la bibliothèque le {date}",
+    "request_expired": "Expirée"
   },
   "admin": {
     "dashboard": "Tableau de bord",
@@ -465,7 +468,8 @@
       "en_attente": "En attente",
       "approuvee": "Approuvée",
       "refusee": "Refusée",
-      "annulee": "Annulée par le lecteur"
+      "annulee": "Annulée par le lecteur",
+      "expiree": "Expirée (non retirée à temps)"
     },
     "no_requests_any": "Aucune demande pour le moment.",
     "no_pending_requests": "Aucune demande en attente 🎉",
@@ -473,7 +477,12 @@
     "image_too_large": "Image trop lourde : 5 Mo maximum.",
     "change_image": "Changer l’image",
     "keep_current_image": "Garder l’image actuelle",
-    "image_formats_hint": "JPG, PNG ou WebP · 5 Mo max · idéalement en portrait, 800 px de large ou plus."
+    "image_formats_hint": "JPG, PNG ou WebP · 5 Mo max · idéalement en portrait, 800 px de large ou plus.",
+    "loan_picked_up": "Retrait enregistré",
+    "mark_picked_up": "Livre retiré",
+    "to_pick_up_on": "À retirer le {date}",
+    "cancelled_after": "Annulé automatiquement s'il n'est pas retiré d'ici le {date}",
+    "pickup_planned": "Retrait prévu le {date}"
   },
   "footer": {
     "rights": "Tous droits réservés",
@@ -672,7 +681,7 @@
     "close": "Fermer",
     "new_chat": "Nouvelle conversation",
     "subtitle_reader": "Trouvez et demandez un livre en une question",
-    "subtitle_admin": "Catalogue, demandes, prêts et statistiques",
+    "subtitle_admin": "Demandes, retraits, catalogue et statistiques",
     "welcome": "Bonjour {name} 👋 Je peux chercher des livres pour vous, vérifier leur disponibilité et préparer votre demande d’emprunt. Que cherchez-vous ?",
     "suggest_recommend": "Recommande-moi un livre",
     "suggest_available_ar": "Livres en arabe disponibles",
@@ -742,6 +751,9 @@
     "read_aloud": "Écouter",
     "stop_reading": "Arrêter la lecture",
     "follow_request": "Suivre ma demande →",
-    "thinking_slow": "Je vérifie le catalogue et le stock, encore quelques secondes…"
+    "thinking_slow": "Je vérifie le catalogue et le stock, encore quelques secondes…",
+    "pickup_on": "Retrait : {date}",
+    "suggest_admin_pickups": "Livres à retirer",
+    "suggest_admin_add_book": "Ajouter un livre au catalogue"
   }
 }

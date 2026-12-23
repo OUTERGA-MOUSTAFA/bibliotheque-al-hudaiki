@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Category;
+use App\Services\CatalogueService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Str;
@@ -62,16 +63,10 @@ class CategoryController extends Controller
         return $data['nom_fr'] ?? null ?: ($data['nom_ar'] ?? null ?: ($data['nom'] ?? ''));
     }
 
-    public function store(Request $request)
+    public function store(Request $request, CatalogueService $catalogue)
     {
-        $validated = $request->validate($this->rules(true));
-        $validated['nom_fr'] ??= $validated['nom'] ?? null;
-        unset($validated['nom']);
-
-        $validated['slug'] = $this->slugUnique($this->nomPourSlug($validated));
-        $validated['statut'] = 'actif';
-
-        $category = Category::create($validated);
+        // Mêmes règles et même création que l'assistant IA (CatalogueService)
+        $category = $catalogue->creerCategorie($catalogue->validerCategorie($request->all()));
         return response()->json($category, 201);
     }
 

@@ -2,20 +2,28 @@
 
 namespace App\Services\Ai;
 
+use App\Models\AiAction;
 use App\Models\AiConversation;
 use App\Models\Book;
+use App\Models\Category;
 use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
+use App\Services\CatalogueService;
 use App\Services\LoanService;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 // Outils que le modèle peut appeler (function calling). Règles de sécurité :
 //  - l'utilisateur vient TOUJOURS de la session (jamais d'un argument choisi par le modèle) ;
-//  - chaque outil revérifie le rôle : un lecteur n'a jamais accès aux outils admin ;
-//  - rien n'est écrit en base sans l'accord explicite de l'humain : bouton cliqué, ou (lecteur)
-//    « oui » donné dans la conversation juste après une proposition vérifiée par le serveur ;
-//  - l'assistant ne prend jamais de décision d'admin (approuver / refuser = boutons) ;
+//  - la liste des outils dépend du rôle, et chaque outil revérifie le rôle : un lecteur n'a jamais
+//    accès aux outils admin, même s'il les réclame ;
+//  - rien n'est écrit en base sans le « oui » de l'humain dans la conversation : un outil prepare_* /
+//    propose_* vérifie tout (mêmes règles que les pages du site) et RETIENT l'action côté serveur ;
+//    confirm_action exécute ensuite exactement l'action retenue, seulement si l'étape 1 a compris le
+//    dernier message comme une confirmation. Le modèle ne peut pas changer les données à ce moment-là ;
+//  - chaque action exécutée est journalisée (ai_actions) ;
 //  - les données personnelles envoyées au modèle sont réduites au strict nécessaire (loi 09-08).
 class AgentTools
 {
@@ -33,7 +41,11 @@ class AgentTools
         'admin_archives' => '/admin/archives', 'admin_home_page' => '/admin/accueil',
     ];
 
-    /** Livres et boutons à afficher dans l'interface, collectés pendant les appels d'outils */
+    // Actions que confirm_action peut exécuter, selon le rôle
+    private const ACTIONS_LECTEUR = ['loan_request', 'cancel_request'];
+    private const ACTIONS_ADMIN = ['approve_request', 'reject_request', 'mark_picked_up', 'create_book', 'add_copies', 'archive_book', 'create_category'];
+
+    /** Livres et cartes à afficher dans l'interface, collectés pendant les appels d'outils */
     public array $livres = [];
     public array $actions = [];
 
@@ -69,27 +81,69 @@ class AgentTools
             ], ['page']),
         ];
 
+        $confirmer = $this->outil('confirm_action', 'Execute the pending action prepared earlier in this conversation (see MEMORY). ONLY when the user\'s LAST message clearly says yes / confirms it (by text or voice). The server executes exactly what was prepared.', $this->admin ? [] : [
+            'borrow_days' => ['type' => 'INTEGER', 'description' => 'Only if the user changed the duration in their confirmation'],
+            'pickup_date' => ['type' => 'STRING', 'description' => 'Only if the user changed the pickup day in their confirmation (YYYY-MM-DD, from the CALENDAR)'],
+        ]);
+
         if (! $this->admin) {
             return array_merge($commun, [
-                $this->outil('propose_book_request', 'Check that the user can borrow this book now (stock + rules). If yes, shows a "Confirm request" button; the request then waits for the librarian\'s approval. Does NOT borrow by itself.', [
+                $this->outil('propose_book_request', 'Prepare a borrow request: checks stock, the borrowing rules and the pickup day. Nothing is sent yet: then ask the user to confirm in the chat. The librarian approves it afterwards.', [
                     'book_id' => ['type' => 'INTEGER'],
                     'borrow_days' => ['type' => 'INTEGER', 'description' => 'Wanted duration in days (default 14, capped by the book maximum)'],
+                    'pickup_date' => ['type' => 'STRING', 'description' => 'Day the user will come to the library to take the book, YYYY-MM-DD taken from the CALENDAR. Omit if the user has not said it: you will be asked to ask them.'],
                 ], ['book_id']),
-                $this->outil('submit_book_request', 'Send the borrow request to the librarian. ONLY when the user\'s LAST message clearly says yes / confirms the pending proposal (by text or voice). It must be the same book as the pending proposal.', [
-                    'book_id' => ['type' => 'INTEGER'],
-                    'borrow_days' => ['type' => 'INTEGER', 'description' => 'Only if the user changed the duration in their confirmation'],
-                ], ['book_id']),
-                $this->outil('my_loans', "The user's current and recent loans with due dates."),
-                $this->outil('my_requests', "The user's borrow requests and their status (waiting, approved, rejected)."),
+                $confirmer,
+                $this->outil('prepare_cancel_request', "Prepare the cancellation of one of the user's own requests that is still waiting. Then ask the user to confirm.", [
+                    'request_id' => ['type' => 'INTEGER'],
+                ], ['request_id']),
+                $this->outil('my_loans', "The user's current and recent loans with due dates and books to pick up."),
+                $this->outil('my_requests', "The user's borrow requests with their id, pickup day and status (waiting, approved, rejected, expired)."),
             ]);
         }
 
         return array_merge($commun, [
-            $this->outil('list_pending_requests', 'Borrow requests waiting for a decision, each checked against current stock and the reader\'s eligibility. Shows Approve/Reject buttons to the admin.'),
-            $this->outil('check_request', 'Re-check one borrow request (stock + reader eligibility) and show its Approve/Reject buttons.', [
+            $this->outil('list_pending_requests', 'Borrow requests waiting for a decision, each checked against current stock and the reader\'s eligibility, with the pickup day.'),
+            $this->outil('check_request', 'Re-check one borrow request (stock + reader eligibility + pickup day).', [
                 'request_id' => ['type' => 'INTEGER'],
             ], ['request_id']),
-            $this->outil('library_stats', 'Library figures: books, copies, active and late loans, pending requests, readers, most borrowed and out-of-stock books.'),
+            $this->outil('prepare_approve_request', 'Prepare the approval of a borrow request: re-checks stock and the reader\'s eligibility. Then ask the admin to confirm.', [
+                'request_id' => ['type' => 'INTEGER'],
+            ], ['request_id']),
+            $this->outil('prepare_reject_request', 'Prepare the rejection of a borrow request with a reason the reader will see. Then ask the admin to confirm.', [
+                'request_id' => ['type' => 'INTEGER'],
+                'reason' => ['type' => 'STRING', 'description' => 'Short reason, in the reader\'s likely language'],
+            ], ['request_id']),
+            $this->outil('list_pickups', 'Approved loans whose book has not been taken yet, with the pickup day (overdue ones first).'),
+            $this->outil('prepare_mark_picked_up', 'Prepare marking that the reader came and took the book of this loan. Then ask the admin to confirm.', [
+                'loan_id' => ['type' => 'INTEGER'],
+            ], ['loan_id']),
+            $this->outil('list_categories', 'All categories with their id and their French and Arabic names.'),
+            $this->outil('prepare_create_book', 'Prepare a new book in the catalogue (checked with the same rules as the Books page; warns about similar existing titles). Then ask the admin to confirm. The cover image is added later on the Books page.', [
+                'titre' => ['type' => 'STRING', 'description' => 'Exact title, in the book\'s own language'],
+                'langue' => ['type' => 'STRING', 'enum' => CatalogueService::LANGUES, 'description' => 'Language the book is written in'],
+                'stock' => ['type' => 'INTEGER', 'description' => 'Number of copies'],
+                'categorie_id' => ['type' => 'INTEGER', 'description' => 'From list_categories'],
+                'max_borrow_days' => ['type' => 'INTEGER', 'description' => 'Maximum borrowing duration (default 14)'],
+                'description' => ['type' => 'STRING', 'description' => 'Short description (max 555 characters)'],
+                'nombre_pages' => ['type' => 'INTEGER'],
+                'age_restriction' => ['type' => 'INTEGER', 'description' => 'Minimum age, if any'],
+            ], ['titre', 'langue', 'stock']),
+            $this->outil('prepare_add_copies', 'Prepare adding new copies of an existing book to the stock. Then ask the admin to confirm.', [
+                'book_id' => ['type' => 'INTEGER'],
+                'copies' => ['type' => 'INTEGER', 'description' => 'Number of copies to add (1 to 100)'],
+            ], ['book_id', 'copies']),
+            $this->outil('prepare_archive_book', 'Prepare removing a book from the catalogue (it is archived: hidden from readers, can be restored from Archives). Then ask the admin to confirm.', [
+                'book_id' => ['type' => 'INTEGER'],
+            ], ['book_id']),
+            $this->outil('prepare_create_category', 'Prepare a new category with its French AND Arabic name (translate the one the admin did not give). Then ask the admin to confirm.', [
+                'nom_fr' => ['type' => 'STRING'],
+                'nom_ar' => ['type' => 'STRING'],
+                'description_fr' => ['type' => 'STRING'],
+                'description_ar' => ['type' => 'STRING'],
+            ], ['nom_fr', 'nom_ar']),
+            $confirmer,
+            $this->outil('library_stats', 'Library figures: books, copies, active and late loans, pending requests, books to pick up, readers, most borrowed and out-of-stock books.'),
             $this->outil('list_loans', 'Current loans (late ones first).', [
                 'late_only' => ['type' => 'BOOLEAN'],
                 'book_id' => ['type' => 'INTEGER', 'description' => 'Only loans of this book'],
@@ -115,12 +169,22 @@ class AgentTools
                 'get_book' => $this->getBook((int) ($args['book_id'] ?? 0)),
                 'check_availability' => $this->checkAvailability((int) ($args['book_id'] ?? 0)),
                 'navigate' => $this->navigate((string) ($args['page'] ?? ''), $args['search'] ?? null),
-                'propose_book_request' => $this->proposeRequest((int) ($args['book_id'] ?? 0), $args['borrow_days'] ?? null),
-                'submit_book_request' => $this->submitRequest((int) ($args['book_id'] ?? 0), $args['borrow_days'] ?? null),
+                'propose_book_request' => $this->proposeRequest((int) ($args['book_id'] ?? 0), $args['borrow_days'] ?? null, $args['pickup_date'] ?? null),
+                'prepare_cancel_request' => $this->prepareCancelRequest((int) ($args['request_id'] ?? 0)),
+                'confirm_action' => $this->confirmAction($args),
                 'my_loans' => $this->myLoans(),
                 'my_requests' => $this->myRequests(),
                 'list_pending_requests' => $this->pendingRequests(),
                 'check_request' => $this->checkRequest((int) ($args['request_id'] ?? 0)),
+                'prepare_approve_request' => $this->prepareApprove((int) ($args['request_id'] ?? 0)),
+                'prepare_reject_request' => $this->prepareReject((int) ($args['request_id'] ?? 0), $args['reason'] ?? null),
+                'list_pickups' => $this->listPickups(),
+                'prepare_mark_picked_up' => $this->preparePickedUp((int) ($args['loan_id'] ?? 0)),
+                'list_categories' => $this->listCategories(),
+                'prepare_create_book' => $this->prepareCreateBook($args),
+                'prepare_add_copies' => $this->prepareAddCopies((int) ($args['book_id'] ?? 0), $args['copies'] ?? null),
+                'prepare_archive_book' => $this->prepareArchive((int) ($args['book_id'] ?? 0)),
+                'prepare_create_category' => $this->prepareCreateCategory($args),
                 'library_stats' => $this->stats(),
                 'list_loans' => $this->listLoans((bool) ($args['late_only'] ?? false), isset($args['book_id']) ? (int) $args['book_id'] : null),
                 'find_reader' => $this->findReader((string) ($args['name'] ?? '')),
@@ -204,7 +268,7 @@ class AgentTools
 
     // ───────────── Lecteur ─────────────
 
-    private function proposeRequest(int $id, mixed $jours): array
+    private function proposeRequest(int $id, mixed $jours, mixed $retrait): array
     {
         $book = $this->trouverLivre($id);
         if (! $book) {
@@ -221,66 +285,34 @@ class AgentTools
             return ['status' => 'not_possible', 'reason' => $raison, 'copies_available' => max(0, (int) $book->stock)];
         }
 
-        // Retenue dans la conversation : un « oui » du lecteur pourra l'envoyer (submit_book_request)
-        if ($this->conversation) {
-            $this->conversation->update(['proposition' => [
-                'book_id' => $book->id, 'titre' => $book->titre, 'borrow_days' => $jours, 'at' => now()->toIso8601String(),
-            ]]);
+        if (! is_string($retrait) || trim($retrait) === '') {
+            return ['status' => 'need_pickup_date', 'book' => $book->titre, 'borrow_days' => $jours,
+                'note' => 'Ask the user which day they will come to the library to take it (see CALENDAR). Nothing is prepared yet.'];
+        }
+        if ($raison = $this->loans->raisonDateRetrait(trim($retrait))) {
+            return ['status' => 'invalid_pickup_date', 'reason' => $raison, 'note' => 'Ask for another day from the CALENDAR.'];
         }
 
-        $this->actions[] = [
-            'type' => 'confirm_request',
-            'book_id' => $book->id,
-            'titre' => $book->titre,
-            'image' => $book->image,
-            'borrow_days' => $jours,
-            'max_days' => $max,
-        ];
+        $retour = \Illuminate\Support\Carbon::parse($retrait)->addDays($jours)->toDateString();
 
-        return [
-            'status' => 'awaiting_user_confirmation',
-            'book' => $book->titre,
-            'borrow_days' => $jours,
-            'max_days' => $max,
-            'copies_available' => (int) $book->stock,
-            'note' => 'The user must click "Confirm request"; then the librarian approves it.',
-        ];
+        return $this->proposer('loan_request',
+            ['book_id' => $book->id, 'titre' => $book->titre, 'borrow_days' => $jours, 'date_retrait' => trim($retrait)],
+            "borrow request for book #{$book->id} {$book->titre}: pickup on {$retrait}, {$jours} days (return by {$retour})",
+            ['book' => $book->titre, 'pickup_date' => trim($retrait), 'borrow_days' => $jours, 'return_by' => $retour, 'max_days' => $max]);
     }
 
-    // Envoi de la demande après le « oui » du lecteur. Double garde-fou côté serveur : il faut une
-    // proposition récente pour ce livre ET que l'étape 1 ait compris le dernier message comme une confirmation.
-    private function submitRequest(int $id, mixed $jours): array
+    private function prepareCancelRequest(int $id): array
     {
-        $proposition = $this->conversation && $this->memoire ? $this->memoire->propositionValide($this->conversation) : null;
-
-        if (! $proposition || (int) $proposition['book_id'] !== $id) {
-            return ['status' => 'not_sent', 'reason' => 'No pending proposal for this book: call propose_book_request first and wait for the user\'s yes.'];
+        $demande = $this->user->loanRequests()->with('book:id,titre')->find($id);
+        if (! $demande) {
+            return ['status' => 'not_possible', 'reason' => 'Request not found among this user\'s requests'];
         }
-        if ($this->intention !== 'confirm_request') {
-            return ['status' => 'not_sent', 'reason' => 'The user has not clearly confirmed. Ask them to confirm (or to click the Confirm button).'];
-        }
-
-        $book = $this->trouverLivre($id);
-        $max = $book?->max_borrow_days ?? 14;
-        $jours = is_numeric($jours) && (int) $jours > 0 ? min((int) $jours, $max) : (int) $proposition['borrow_days'];
-
-        try {
-            $demande = $this->loans->demander($this->user->id, $id, $jours);
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
-            return ['status' => 'not_sent', 'reason' => $e->getMessage()];
+        if ($demande->statut !== LoanRequest::EN_ATTENTE) {
+            return ['status' => 'not_possible', 'reason' => 'Only a waiting request can be cancelled', 'request_status' => $demande->statut];
         }
 
-        $this->conversation->update(['proposition' => null]);
-        $this->actions[] = [
-            'type' => 'request_created',
-            'request_id' => $demande->id,
-            'book_id' => $id,
-            'titre' => $proposition['titre'],
-            'borrow_days' => $jours,
-        ];
-
-        return ['status' => 'sent', 'request_id' => $demande->id, 'book' => $proposition['titre'], 'borrow_days' => $jours,
-            'note' => 'Waiting for the librarian\'s approval. The user can follow it in "Mes emprunts".'];
+        return $this->proposer('cancel_request', ['request_id' => $demande->id],
+            "cancel the request #{$demande->id} for {$demande->book?->titre}", ['book' => $demande->book?->titre]);
     }
 
     private function myLoans(): array
@@ -292,6 +324,7 @@ class AgentTools
             'borrowed_on' => $l->date_pret?->toDateString(),
             'due_on' => $l->date_retour_prevue?->toDateString(),
             'returned_on' => $l->date_retour_reelle?->toDateString(),
+            'to_pick_up' => ! $l->retire_at && ! $l->date_retour_reelle,
             'late' => ! $l->date_retour_reelle && $l->date_retour_prevue?->lt(today()),
         ])->all()];
     }
@@ -301,8 +334,10 @@ class AgentTools
         $demandes = $this->user->loanRequests()->with('book:id,titre')->latest()->limit(10)->get();
 
         return ['requests' => $demandes->map(fn(LoanRequest $d) => [
+            'request_id' => $d->id,
             'book' => $d->book?->titre,
             'status' => $d->statut,
+            'pickup_date' => $d->date_retrait?->toDateString(),
             'borrow_days' => $d->borrow_days,
             'asked_on' => $d->created_at?->toDateString(),
             'reject_reason' => $d->motif_refus,
@@ -317,58 +352,344 @@ class AgentTools
 
         return [
             'count' => LoanRequest::enAttente()->count(),
-            // Boutons Approuver/Refuser pour les 5 plus anciennes (les autres : page « Demandes »)
-            'requests' => $demandes->map(fn(LoanRequest $d, int $i) => $this->examinerDemande($d, bouton: $i < 5))->all(),
+            'requests' => $demandes->map(fn(LoanRequest $d) => $this->examinerDemande($d))->all(),
         ];
     }
 
     private function checkRequest(int $id): array
     {
         $demande = LoanRequest::with(['book', 'user'])->find($id);
-        if (! $demande) {
-            return ['error' => 'Request not found'];
-        }
 
-        return $this->examinerDemande($demande, bouton: $demande->statut === LoanRequest::EN_ATTENTE);
+        return $demande ? $this->examinerDemande($demande) : ['error' => 'Request not found'];
     }
 
     // Vérifie stock + règles pour le lecteur concerné, exactement comme le fera l'approbation
-    private function examinerDemande(LoanRequest $d, bool $bouton): array
+    private function examinerDemande(LoanRequest $d): array
     {
-        $raison = null;
-        if ($d->statut === LoanRequest::EN_ATTENTE) {
-            $raison = $d->user && $d->book
-                ? $this->loans->raisonDuRefus($d->user, $d->book, $d->borrow_days)
-                : 'Reader or book deleted';
-        }
-
-        $lecteur = $d->user ? trim($d->user->prenom . ' ' . mb_substr((string) $d->user->nom, 0, 1) . '.') : null;
-
-        if ($bouton) {
-            $this->actions[] = [
-                'type' => 'review_request',
-                'request_id' => $d->id,
-                'lecteur' => $lecteur,
-                'titre' => $d->book?->titre,
-                'image' => $d->book?->image,
-                'borrow_days' => $d->borrow_days,
-                'stock' => (int) ($d->book?->stock ?? 0),
-                'can_approve' => $raison === null,
-                'reason' => $raison,
-            ];
-        }
+        $raison = $d->statut === LoanRequest::EN_ATTENTE ? $this->raisonDemande($d) : null;
 
         return [
             'request_id' => $d->id,
             'status' => $d->statut,
-            'reader' => $lecteur,
+            'reader' => $this->nomLecteur($d->user),
             'book' => $d->book?->titre,
             'copies_available' => (int) ($d->book?->stock ?? 0),
             'borrow_days' => $d->borrow_days,
+            'pickup_date' => $d->date_retrait?->toDateString(),
             'asked_on' => $d->created_at?->toDateString(),
             'can_approve_now' => $d->statut === LoanRequest::EN_ATTENTE && $raison === null,
             'blocking_reason' => $raison,
         ];
+    }
+
+    private function raisonDemande(LoanRequest $d): ?string
+    {
+        return $d->user && $d->book ? $this->loans->raisonDuRefus($d->user, $d->book, $d->borrow_days) : 'Reader or book deleted';
+    }
+
+    private function prepareApprove(int $id): array
+    {
+        $d = LoanRequest::with(['book', 'user'])->find($id);
+        if (! $d) {
+            return ['status' => 'not_possible', 'reason' => 'Request not found'];
+        }
+        if ($d->statut !== LoanRequest::EN_ATTENTE) {
+            return ['status' => 'not_possible', 'reason' => "This request is already {$d->statut}"];
+        }
+        if ($raison = $this->raisonDemande($d)) {
+            return ['status' => 'not_possible', 'reason' => $raison, 'check' => $this->examinerDemande($d)];
+        }
+
+        $lecteur = $this->nomLecteur($d->user);
+
+        return $this->proposer('approve_request', ['request_id' => $d->id],
+            "approve request #{$d->id}: {$lecteur} → {$d->book->titre}, pickup " . ($d->date_retrait?->toDateString() ?? 'today') . ", {$d->borrow_days} days",
+            ['check' => $this->examinerDemande($d)]);
+    }
+
+    private function prepareReject(int $id, mixed $motif): array
+    {
+        $d = LoanRequest::with(['book', 'user'])->find($id);
+        if (! $d) {
+            return ['status' => 'not_possible', 'reason' => 'Request not found'];
+        }
+        if ($d->statut !== LoanRequest::EN_ATTENTE) {
+            return ['status' => 'not_possible', 'reason' => "This request is already {$d->statut}"];
+        }
+        $motif = is_string($motif) && trim($motif) !== '' ? mb_substr(trim($motif), 0, 255) : null;
+
+        return $this->proposer('reject_request', ['request_id' => $d->id, 'motif' => $motif],
+            "reject request #{$d->id}: " . $this->nomLecteur($d->user) . " → {$d->book?->titre}" . ($motif ? " (reason: {$motif})" : ' (no reason)'),
+            ['reason_shown_to_reader' => $motif]);
+    }
+
+    private function listPickups(): array
+    {
+        $prets = Loan::aRetirer()->with(['book:id,titre', 'user:id,nom,prenom'])->orderBy('date_pret')->limit(30)->get();
+
+        return ['count' => Loan::aRetirer()->count(), 'loans' => $prets->map(fn(Loan $l) => [
+            'loan_id' => $l->id,
+            'reader' => $this->nomLecteur($l->user),
+            'book' => $l->book?->titre,
+            'pickup_date' => $l->date_pret?->toDateString(),
+            'pickup_overdue' => $l->date_pret?->lt(today()),
+            'cancelled_after' => $l->date_pret?->copy()->addDays((int) config('library.pickup_grace_days', 2))->toDateString(),
+        ])->all()];
+    }
+
+    private function preparePickedUp(int $id): array
+    {
+        $loan = Loan::with(['book:id,titre', 'user:id,nom,prenom'])->find($id);
+        if (! $loan) {
+            return ['status' => 'not_possible', 'reason' => 'Loan not found'];
+        }
+        if ($loan->retire_at || $loan->date_retour_reelle) {
+            return ['status' => 'not_possible', 'reason' => 'This book was already picked up or returned'];
+        }
+
+        return $this->proposer('mark_picked_up', ['loan_id' => $loan->id],
+            'mark loan #' . $loan->id . ' as picked up: ' . $this->nomLecteur($loan->user) . " took {$loan->book?->titre}",
+            ['due_on' => $loan->date_retour_prevue?->toDateString()]);
+    }
+
+    private function listCategories(): array
+    {
+        return ['categories' => Category::orderBy('id')->get(['id', 'nom_fr', 'nom_ar', 'statut'])
+            ->map(fn(Category $c) => ['categorie_id' => $c->id, 'nom_fr' => $c->nom_fr, 'nom_ar' => $c->nom_ar, 'archived' => $c->statut === 'archive'])
+            ->all()];
+    }
+
+    private function prepareCreateBook(array $args): array
+    {
+        $donnees = array_filter([
+            'titre' => is_string($args['titre'] ?? null) ? trim($args['titre']) : null,
+            'langue' => $args['langue'] ?? null,
+            'stock' => $args['stock'] ?? null,
+            'categorie_id' => $args['categorie_id'] ?? null,
+            'max_borrow_days' => $args['max_borrow_days'] ?? 14,
+            'description' => is_string($args['description'] ?? null) ? trim($args['description']) : null,
+            'nombre_pages' => $args['nombre_pages'] ?? null,
+            'age_restriction' => $args['age_restriction'] ?? null,
+        ], fn($v) => $v !== null && $v !== '');
+
+        try {
+            $donnees = app(CatalogueService::class)->validerLivre($donnees);
+        } catch (ValidationException $e) {
+            return ['status' => 'invalid', 'errors' => $e->errors()];
+        }
+
+        // Doublon probable : titre très proche déjà au catalogue (archives comprises)
+        $proches = Book::whereLike('titre', '%' . str_replace(['%', '_'], ['\%', '\_'], $donnees['titre']) . '%')
+            ->limit(5)->get(['id', 'titre', 'stock', 'statut'])->toArray();
+        $categorie = isset($donnees['categorie_id']) ? Category::find($donnees['categorie_id']) : null;
+
+        return $this->proposer('create_book', $donnees,
+            "create the book \"{$donnees['titre']}\" ({$donnees['langue']}), {$donnees['stock']} copies, category " . ($categorie ? "#{$categorie->id} {$categorie->nom_fr} / {$categorie->nom_ar}" : 'none') . ", max {$donnees['max_borrow_days']} days",
+            ['book' => $donnees, 'category' => $categorie ? ['nom_fr' => $categorie->nom_fr, 'nom_ar' => $categorie->nom_ar] : null,
+                'similar_existing_books' => $proches, 'note_image' => 'The cover can be added later on the Books page.']);
+    }
+
+    private function prepareAddCopies(int $id, mixed $nombre): array
+    {
+        $book = $this->trouverLivre($id);
+        if (! $book) {
+            return ['status' => 'not_possible', 'reason' => 'Book not found'];
+        }
+        $nombre = is_numeric($nombre) ? (int) $nombre : 0;
+        if ($nombre < 1 || $nombre > CatalogueService::MAX_EXEMPLAIRES_AJOUTES) {
+            return ['status' => 'invalid', 'reason' => 'copies must be between 1 and ' . CatalogueService::MAX_EXEMPLAIRES_AJOUTES];
+        }
+        $this->afficherLivres([$book]);
+
+        return $this->proposer('add_copies', ['book_id' => $book->id, 'copies' => $nombre],
+            "add {$nombre} copies to #{$book->id} {$book->titre} (stock {$book->stock} → " . ($book->stock + $nombre) . ')',
+            ['book' => $book->titre, 'stock_now' => (int) $book->stock, 'stock_after' => $book->stock + $nombre]);
+    }
+
+    private function prepareArchive(int $id): array
+    {
+        $book = $this->trouverLivre($id);
+        if (! $book) {
+            return ['status' => 'not_possible', 'reason' => 'Book not found'];
+        }
+        if ($book->statut === 'archive') {
+            return ['status' => 'not_possible', 'reason' => 'This book is already archived'];
+        }
+        $this->afficherLivres([$book]);
+        $prets = $book->loans()->enCours()->count();
+        $demandes = LoanRequest::enAttente()->where('book_id', $book->id)->count();
+
+        return $this->proposer('archive_book', ['book_id' => $book->id],
+            "archive #{$book->id} {$book->titre} (hidden from readers, restorable from Archives)",
+            ['book' => $book->titre, 'active_loans_kept' => $prets, 'pending_requests_that_will_fail' => $demandes]);
+    }
+
+    private function prepareCreateCategory(array $args): array
+    {
+        $donnees = array_filter(array_map(fn($v) => is_string($v) ? trim($v) : $v, [
+            'nom_fr' => $args['nom_fr'] ?? null,
+            'nom_ar' => $args['nom_ar'] ?? null,
+            'description_fr' => $args['description_fr'] ?? null,
+            'description_ar' => $args['description_ar'] ?? null,
+        ]), fn($v) => $v !== null && $v !== '');
+
+        try {
+            $donnees = app(CatalogueService::class)->validerCategorie($donnees);
+        } catch (ValidationException $e) {
+            return ['status' => 'invalid', 'errors' => $e->errors()];
+        }
+        $existe = Category::where(fn($q) => $q
+            ->when($donnees['nom_fr'] ?? null, fn($q, $fr) => $q->orWhereLike('nom_fr', $fr))
+            ->when($donnees['nom_ar'] ?? null, fn($q, $ar) => $q->orWhere('nom_ar', $ar)))
+            ->first(['id', 'nom_fr', 'nom_ar']);
+        if ($existe) {
+            return ['status' => 'not_possible', 'reason' => 'A category with this name already exists', 'category' => $existe->toArray()];
+        }
+
+        return $this->proposer('create_category', $donnees,
+            'create the category "' . ($donnees['nom_fr'] ?? '') . '" / "' . ($donnees['nom_ar'] ?? '') . '"', ['category' => $donnees]);
+    }
+
+    // ───────────── Confirmation : exécution de l'action retenue ─────────────
+
+    // Retient l'action (côté serveur) en attendant le « oui » ; rien n'est encore modifié
+    private function proposer(string $action, array $data, string $resume, array $details = []): array
+    {
+        $this->conversation?->update(['proposition' => [
+            'action' => $action, 'data' => $data, 'resume' => $resume, 'at' => now()->toIso8601String(),
+        ]]);
+
+        return ['status' => 'awaiting_user_confirmation', 'action' => $action, 'summary' => $resume] + $details + [
+            'note' => 'Nothing is done yet. Summarize it for the user and ask them to confirm in the chat (yes / oui / نعم).',
+        ];
+    }
+
+    // Double garde-fou : il faut une action retenue récente (≤ 30 min) ET que l'étape 1 ait compris le
+    // dernier message comme une confirmation. On exécute les données RETENUES, pas celles du modèle.
+    private function confirmAction(array $args): array
+    {
+        $p = $this->conversation && $this->memoire ? $this->memoire->propositionValide($this->conversation) : null;
+        if (! $p) {
+            return ['status' => 'not_done', 'reason' => 'Nothing is pending: prepare the action first, then wait for the user\'s yes.'];
+        }
+        if ($this->intention !== 'confirm_request') {
+            return ['status' => 'not_done', 'reason' => 'The user has not clearly confirmed. Ask them to confirm.'];
+        }
+        if (! in_array($p['action'], $this->admin ? self::ACTIONS_ADMIN : self::ACTIONS_LECTEUR, true)) {
+            return ['status' => 'not_done', 'reason' => 'This action is not allowed for this user.'];
+        }
+
+        $d = $p['data'];
+        try {
+            $resultat = match ($p['action']) {
+                'loan_request' => $this->executerDemande($d, $args),
+                'cancel_request' => $this->executerAnnulation($d),
+                'approve_request' => $this->executerApprobation($d),
+                'reject_request' => $this->executerRefus($d),
+                'mark_picked_up' => $this->executerRetrait($d),
+                'create_book' => $this->executerCreationLivre($d),
+                'add_copies' => $this->executerAjout($d),
+                'archive_book' => $this->executerArchivage($d),
+                'create_category' => $this->executerCreationCategorie($d),
+            };
+        } catch (HttpExceptionInterface $e) {
+            return ['status' => 'not_done', 'reason' => $e->getMessage()];
+        } catch (ValidationException $e) {
+            return ['status' => 'not_done', 'reason' => collect($e->errors())->flatten()->first()];
+        }
+
+        $this->conversation->update(['proposition' => null]);
+        AiAction::create(['user_id' => $this->user->id, 'action' => $p['action'], 'data' => $d, 'result' => $resultat]);
+
+        return ['status' => 'done', 'action' => $p['action']] + $resultat;
+    }
+
+    private function executerDemande(array $d, array $args): array
+    {
+        $book = $this->trouverLivre((int) $d['book_id']);
+        $max = $book?->max_borrow_days ?? 14;
+        // Seuls la durée et le jour peuvent être changés au moment du « oui » (et ils sont revérifiés)
+        $jours = is_numeric($args['borrow_days'] ?? null) && (int) $args['borrow_days'] > 0 ? min((int) $args['borrow_days'], $max) : (int) $d['borrow_days'];
+        $retrait = is_string($args['pickup_date'] ?? null) && trim($args['pickup_date']) !== '' ? trim($args['pickup_date']) : ($d['date_retrait'] ?? null);
+
+        $demande = $this->loans->demander($this->user->id, (int) $d['book_id'], $jours, $retrait);
+        $this->actions[] = [
+            'type' => 'request_created',
+            'request_id' => $demande->id,
+            'book_id' => $demande->book_id,
+            'titre' => $d['titre'],
+            'borrow_days' => $jours,
+            'date_retrait' => $demande->date_retrait?->toDateString(),
+        ];
+
+        return ['request_id' => $demande->id, 'book' => $d['titre'], 'pickup_date' => $demande->date_retrait?->toDateString(), 'borrow_days' => $jours,
+            'note' => 'Sent. The librarian approves it; the user can follow it in "Mes emprunts".'];
+    }
+
+    private function executerAnnulation(array $d): array
+    {
+        $demande = $this->user->loanRequests()->findOrFail($d['request_id']);
+        if ($demande->statut !== LoanRequest::EN_ATTENTE) {
+            abort(422, __('Cette demande a déjà été traitée.'));
+        }
+        $demande->update(['statut' => LoanRequest::ANNULEE]);
+
+        return ['request_id' => $demande->id];
+    }
+
+    private function executerApprobation(array $d): array
+    {
+        $demande = $this->loans->approuver(LoanRequest::findOrFail($d['request_id']), $this->user)->load(['book', 'loan']);
+
+        return ['request_id' => $demande->id, 'loan_id' => $demande->loan_id, 'book' => $demande->book?->titre,
+            'pickup_date' => $demande->loan?->date_pret?->toDateString(), 'due_on' => $demande->loan?->date_retour_prevue?->toDateString(),
+            'copies_left' => (int) ($demande->book?->fresh()?->stock ?? 0)];
+    }
+
+    private function executerRefus(array $d): array
+    {
+        $demande = $this->loans->refuser(LoanRequest::findOrFail($d['request_id']), $this->user, $d['motif'] ?? null);
+
+        return ['request_id' => $demande->id];
+    }
+
+    private function executerRetrait(array $d): array
+    {
+        $loan = $this->loans->marquerRetire(Loan::findOrFail($d['loan_id']));
+
+        return ['loan_id' => $loan->id, 'due_on' => $loan->date_retour_prevue?->toDateString()];
+    }
+
+    private function executerCreationLivre(array $d): array
+    {
+        $catalogue = app(CatalogueService::class);
+        $book = $catalogue->creerLivre($catalogue->validerLivre($d))->load('categorie');
+        $this->afficherLivres([$book]);
+
+        return ['book_id' => $book->id, 'titre' => $book->titre, 'stock' => (int) $book->stock];
+    }
+
+    private function executerAjout(array $d): array
+    {
+        $book = app(CatalogueService::class)->ajouterExemplaires(Book::findOrFail($d['book_id']), (int) $d['copies']);
+        $this->afficherLivres([$book->load('categorie')]);
+
+        return ['book_id' => $book->id, 'stock' => (int) $book->stock];
+    }
+
+    private function executerArchivage(array $d): array
+    {
+        $book = app(CatalogueService::class)->archiverLivre(Book::findOrFail($d['book_id']));
+
+        return ['book_id' => $book->id, 'titre' => $book->titre];
+    }
+
+    private function executerCreationCategorie(array $d): array
+    {
+        $catalogue = app(CatalogueService::class);
+        $categorie = $catalogue->creerCategorie($catalogue->validerCategorie($d));
+
+        return ['categorie_id' => $categorie->id, 'nom_fr' => $categorie->nom_fr, 'nom_ar' => $categorie->nom_ar];
     }
 
     private function stats(): array
@@ -381,6 +702,7 @@ class AgentTools
             'active_loans' => Loan::enCours()->count(),
             'late_loans' => Loan::enRetard()->count(),
             'pending_requests' => LoanRequest::enAttente()->count(),
+            'books_to_pick_up' => Loan::aRetirer()->count(),
             'readers' => User::count(),
             'most_borrowed' => Book::orderByDesc('nb_emprunts')->limit(5)->get(['titre', 'nb_emprunts'])->toArray(),
         ];
@@ -398,6 +720,7 @@ class AgentTools
             'reader' => $l->user ? trim($l->user->prenom . ' ' . $l->user->nom) : null,
             'book' => $l->book?->titre,
             'due_on' => $l->date_retour_prevue?->toDateString(),
+            'picked_up' => (bool) $l->retire_at,
             'days_late' => max(0, (int) $l->date_retour_prevue->diffInDays(today(), false)),
         ])->all()];
     }
@@ -426,6 +749,12 @@ class AgentTools
     }
 
     // ───────────── Utilitaires ─────────────
+
+    // Prénom + initiale du nom : assez pour que l'admin reconnaisse le lecteur, sans plus (loi 09-08)
+    private function nomLecteur(?User $u): ?string
+    {
+        return $u ? trim($u->prenom . ' ' . mb_substr((string) $u->nom, 0, 1) . '.') : null;
+    }
 
     private function pages(): array
     {

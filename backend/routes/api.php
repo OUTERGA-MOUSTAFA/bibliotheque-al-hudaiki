@@ -99,6 +99,7 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     // Prêts
     Route::get('/loans', [LoanController::class, 'index']);
     Route::post('/loans/{loan}/return', [LoanController::class, 'returnBook']);
+    Route::post('/loans/{loan}/picked-up', [LoanController::class, 'pickedUp']);
     Route::delete('/loans/{loan}', [LoanController::class, 'destroy']);
 
     // Demandes d'emprunt faites via l'assistant

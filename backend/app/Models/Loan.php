@@ -16,13 +16,26 @@ class Loan extends Model
         'date_pret',
         'date_retour_prevue',
         'date_retour_reelle',
+        'retire_at',
     ];
 
     protected $casts = [
         'date_pret' => 'date',
         'date_retour_prevue' => 'date',
         'date_retour_reelle' => 'date',
+        'retire_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        // Par défaut un prêt est retiré tout de suite (bouton « Emprunter », saisie de l'admin).
+        // Seul un prêt issu d'une demande approuvée est créé avec retire_at = null (« à retirer »).
+        static::creating(function (Loan $loan) {
+            if (! array_key_exists('retire_at', $loan->getAttributes())) {
+                $loan->retire_at = now();
+            }
+        });
+    }
 
     public function book()
     {
@@ -38,6 +51,17 @@ class Loan extends Model
     public function scopeEnCours($q)
     {
         return $q->whereNull('date_retour_reelle');
+    }
+
+    // Prêt créé (exemplaire réservé) mais livre pas encore retiré à la bibliothèque
+    public function scopeARetirer($q)
+    {
+        return $q->whereNull('date_retour_reelle')->whereNull('retire_at');
+    }
+
+    public function demande()
+    {
+        return $this->hasOne(LoanRequest::class);
     }
 
     public function scopeEnRetard($q)

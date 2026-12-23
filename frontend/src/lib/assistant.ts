@@ -17,19 +17,8 @@ export interface AssistantBook {
 
 export type AssistantAction =
   | { type: 'navigate'; page: string; path: string }
-  | { type: 'confirm_request'; book_id: number; titre: string; image?: string | null; borrow_days: number; max_days: number }
-  | { type: 'request_created'; request_id: number; book_id: number; titre: string; borrow_days: number }
-  | {
-      type: 'review_request';
-      request_id: number;
-      lecteur: string | null;
-      titre: string | null;
-      image?: string | null;
-      borrow_days: number;
-      stock: number;
-      can_approve: boolean;
-      reason: string | null;
-    };
+  // Demande envoyée par l'agent après le « oui » du lecteur (carte d'information, sans bouton d'action)
+  | { type: 'request_created'; request_id: number; book_id: number; titre: string; borrow_days: number; date_retrait?: string | null };
 
 export interface ChatMessage {
   id: string;
