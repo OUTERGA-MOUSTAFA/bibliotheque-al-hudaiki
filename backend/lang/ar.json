@@ -94,5 +94,6 @@
     "Non traitée avant la date de retrait.": "لم تُعالج قبل تاريخ الاستلام.",
     "Livre non retiré à temps.": "لم يُستلم الكتاب في الوقت المحدد.",
     "Nombre d'exemplaires invalide (1 à :max).": "عدد النسخ غير صالح (من 1 إلى :max).",
-    "Ce livre est déjà archivé.": "هذا الكتاب مؤرشف من قبل."
+    "Ce livre est déjà archivé.": "هذا الكتاب مؤرشف من قبل.",
+    "Adresse d'image non autorisée.": "عنوان الصورة غير مسموح به."
 }

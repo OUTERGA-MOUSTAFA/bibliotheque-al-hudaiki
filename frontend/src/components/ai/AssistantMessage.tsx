@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
-import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays } from 'lucide-react';
+import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert } from 'lucide-react';
 import { useRouter } from '@/navigation';
 import type { AssistantAction, AssistantBook, ChatMessage } from '@/lib/assistant';
 import SimpleMarkdown from './SimpleMarkdown';
@@ -55,7 +55,7 @@ export default function AssistantMessage({ message, isAdmin, onAsk, onOpenBook, 
       )}
 
       {message.actions?.map((action, i) => (
-        <ActionCard key={i} action={action} onNavigate={onNavigate} />
+        <ActionCard key={i} action={action} onNavigate={onNavigate} onAsk={onAsk} />
       ))}
     </div>
   );
@@ -96,7 +96,7 @@ function BookCard({ book, isAdmin, onAsk, onOpen }: { book: AssistantBook; isAdm
 // Les actions (demande, approbation, ajout de livre…) sont faites par l'agent après un « oui » dans la
 // conversation : plus de bouton Confirmer / Approuver ici. Restent : ouvrir une page, et la carte
 // d'information d'une demande envoyée. Les anciennes cartes à boutons de l'historique ne s'affichent plus.
-function ActionCard({ action, onNavigate }: { action: AssistantAction; onNavigate: () => void }) {
+function ActionCard({ action, onNavigate, onAsk }: { action: AssistantAction; onNavigate: () => void; onAsk: (text: string) => void }) {
   const t = useTranslations('assistant');
   const locale = useLocale();
   const router = useRouter();
@@ -125,6 +125,58 @@ function ActionCard({ action, onNavigate }: { action: AssistantAction; onNavigat
         <p className="text-stone-800 truncate">{action.titre} · {t('days_count', { count: action.borrow_days })}</p>
         {jour && <p className="flex items-center gap-1 text-xs text-stone-700"><CalendarDays size={12} /> {t('pickup_on', { date: jour })}</p>}
         <p className="flex items-center gap-1 text-xs text-stone-500"><Hourglass size={12} /> {t('needs_admin')}</p>
+      </div>
+    );
+  }
+
+  // Carte construite par le serveur à partir du vrai résultat : c'est elle qui fait foi, pas le texte du modèle
+  if (action.type === 'action_done') {
+    return (
+      <div className="w-full rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm flex items-start gap-2" role="status">
+        <CircleCheck size={18} className="text-brand-600 shrink-0 mt-0.5" />
+        <p className="min-w-0">
+          <span className="font-semibold text-brand-700">{t.has(`done.${action.action}`) ? t(`done.${action.action}`) : t('done.default')}</span>
+          {action.label && <span className="text-stone-700"> — <bdi>{action.label}</bdi></span>}
+        </p>
+      </div>
+    );
+  }
+
+  // Choix d'une couverture : un clic envoie « Je choisis la couverture n°X » dans la conversation,
+  // puis l'agent prépare et demande confirmation (rien ne change avant le « oui »)
+  if (action.type === 'cover_choices') {
+    return (
+      <div className="w-full rounded-xl border border-stone-200 bg-white p-3 space-y-2">
+        <p className="text-xs font-semibold text-stone-700 truncate">{t('covers_for', { title: action.titre })}</p>
+        <div className="grid grid-cols-3 gap-2">
+          {action.images.map((img) => (
+            <button
+              key={img.n}
+              type="button"
+              onClick={() => onAsk(t('pick_cover', { n: img.n }))}
+              className="group relative aspect-[2/3] rounded-lg overflow-hidden border border-stone-200 bg-stone-100 hover:ring-2 hover:ring-brand-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              aria-label={`${t('pick_cover', { n: img.n })} — ${img.label} (${img.source})`}
+              title={`${img.label} · ${img.source}`}
+            >
+              <Image src={img.url} alt="" fill sizes="120px" unoptimized referrerPolicy="no-referrer" className="object-cover" />
+              <span className="absolute top-1 start-1 min-w-6 h-6 px-1 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shadow">{img.n}</span>
+              <span className="absolute inset-x-0 bottom-0 bg-black/55 text-[9px] text-white px-1 py-0.5 truncate">{img.source}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-stone-500">{t('covers_hint')}</p>
+      </div>
+    );
+  }
+
+  if (action.type === 'action_not_done') {
+    return (
+      <div className="w-full rounded-xl border border-coral-200 bg-coral-50 px-3 py-2 text-sm flex items-start gap-2" role="status">
+        <CircleAlert size={18} className="text-coral-600 shrink-0 mt-0.5" />
+        <p className="min-w-0 text-coral-800">
+          <span className="font-semibold">{t('not_done')}</span>
+          {action.reason && <span> — {action.reason}</span>}
+        </p>
       </div>
     );
   }

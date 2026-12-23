@@ -19,6 +19,9 @@ class LibraryAgent
     // (admin_catalog : les livres proches aident à trouver le bon livre à archiver et à repérer un doublon)
     private const AVEC_RECHERCHE = ['search_books', 'book_details', 'request_book', 'admin_catalog'];
 
+    // Intentions où l'agent prépare / fait des actions (le filet de sécurité y vérifie ses annonces)
+    private const AVEC_ACTIONS = ['request_book', 'confirm_request', 'admin_catalog', 'admin_requests', 'admin_loans'];
+
     // Salutations, remerciements, hors sujet : réponse directe en un seul appel, sans outils (plus rapide)
     private const SANS_OUTILS = ['smalltalk', 'out_of_scope'];
 
@@ -49,6 +52,12 @@ class LibraryAgent
         // ── Étape 1 : analyse (avec la mémoire : « le deuxième », « oui », « pour 10 jours »…) ──
         $analyse = $this->analyser($contenus, $memoire, $admin, $locale);
 
+        // Un « oui » court (oui, ah, wakha, نعم…) alors qu'une action attend : c'est une confirmation, même si le
+        // petit modèle d'analyse ne l'a pas compris (un mot seul est souvent mal classé)
+        if ($analyse['intent'] !== 'confirm_request' && $this->memoire->propositionValide($conversation) && self::estUnOui($message)) {
+            $analyse['intent'] = 'confirm_request';
+        }
+
         // ── Étape 2 : recherche (RAG) ──
         $outils = new AgentTools($user, $admin, $this->retriever, $this->loans, $conversation, $this->memoire, $analyse['intent']);
         $livres = [];
@@ -73,8 +82,25 @@ class LibraryAgent
             $memoire,
         );
 
+        // Confirmation : c'est le SERVEUR qui exécute l'action retenue, avant que le modèle ne parle. Le modèle
+        // reçoit le vrai résultat et ne fait que le formuler : il ne peut ni oublier l'action, ni l'inventer.
+        if ($analyse['intent'] === 'confirm_request') {
+            $resultat = $outils->executerConfirmation();
+            $systeme .= "\n\n## RESULT OF THE USER'S CONFIRMATION (executed by the server just now)\n"
+                . json_encode($resultat, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                . "\nReport exactly this result. If status is not \"done\", say clearly that NOTHING was done and why, then follow the reason's advice.";
+        }
+
         // Gemini kayjaweb, w ila 7taj kay3iyet 3la "outils".
         $texte = $this->boucleOutils($contenus, $systeme, $outils, avecOutils: ! in_array($analyse['intent'], self::SANS_OUTILS, true));
+
+        // Filet de sécurité : le modèle annonce une action réussie alors que rien n'a été exécuté pendant ce tour
+        if (! $outils->aExecute() && in_array($analyse['intent'], self::AVEC_ACTIONS, true) && self::annonceUnSucces($texte)) {
+            Log::warning('Assistant IA : succès annoncé sans action exécutée', ['intent' => $analyse['intent']]);
+            $texte .= "\n\n" . ($analyse['language'] === 'ar'
+                ? '⚠️ تنبيه: لم يُنفَّذ أي إجراء في هذه الرسالة. لا شيء تغيّر قبل أن تؤكد ويظهر «✅ تم».'
+                : '⚠️ Attention : aucune action n’a été exécutée dans ce message. Rien n’est fait tant que vous n’avez pas confirmé et que « ✅ Fait » ne s’affiche pas.');
+        }
 
         $reponse = [
             'reply' => $texte !== '' ? $texte : $this->messageDeSecours($analyse['language']),
@@ -301,5 +327,23 @@ class LibraryAgent
             'en' => "Sorry, I couldn't put an answer together. Could you rephrase your question?",
             default => "Désolé, je n'ai pas pu formuler de réponse. Pouvez-vous reformuler votre question ?",
         };
+    }
+
+    // « oui », « ah », « wakha », « نعم »… seul ou presque (4 mots au plus, sans question)
+    public static function estUnOui(string $message): bool
+    {
+        $m = mb_strtolower(trim(preg_replace('/[!.…،,]+/u', ' ', $message)));
+        if ($m === '' || str_contains($m, '?') || str_contains($m, '؟') || count(preg_split('/\s+/u', $m)) > 4
+            || preg_match('/\b(mais|walakin|walakine|lakin|but)\b|لكن|ولكن|بصح/u', $m)) {
+            return false;
+        }
+
+        return (bool) preg_match('/^(oui|ouais|ok|okay|d\'accord|daccord|vas-?y|confirme|je confirme|valide|yes|yep|ah|aah|ih|iyeh|wakha|wakhha|safi|sir|dirha|dir|zid|siftha|نعم|اه|آه|ايه|إيه|واخا|أكد|اكد|أؤكد|موافق|تمام|صافي|دير|ديرها|سير)(\s|$)/u', $m);
+    }
+
+    // Le texte annonce qu'une action est faite (ajout, création, approbation, envoi…)
+    public static function annonceUnSucces(string $texte): bool
+    {
+        return (bool) preg_match('/(c\'est fait|c’est fait|a été (ajouté|créé|approuvé|refusé|archivé|envoyé)e?s?|ajouté au catalogue|demande envoyée|c\'est envoyé|c’est envoyé|تمت? (إضافت|الإضافة|إنشاء|الموافقة|قبول|رفض|أرشفة|إرسال|الإرسال|تسجيل)|أضفت|تمت العملية|tzad|tzadt|zedto|zedtha|tsifet|t-accepta|tqbel)/iu', $texte);
     }
 }

@@ -45,4 +45,12 @@ return [
         'api_key'    => env('CLOUDINARY_API_KEY'),
         'api_secret' => env('CLOUDINARY_API_SECRET'),
     ],
+
+    // Couvertures proposées par l'assistant (Google Books). La clé est facultative : sans elle,
+    // le quota anonyme de Google est faible ; Open Library prend le relais.
+    'google_books' => [
+        'key' => env('GOOGLE_BOOKS_API_KEY'),
+        'timeout' => (int) env('GOOGLE_BOOKS_TIMEOUT', 8),
+    ],
+
 ];

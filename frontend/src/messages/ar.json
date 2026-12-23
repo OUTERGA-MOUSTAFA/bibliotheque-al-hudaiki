@@ -754,6 +754,22 @@
     "thinking_slow": "أتحقق من الفهرس والمخزون، بضع ثوانٍ أخرى…",
     "pickup_on": "الاستلام: {date}",
     "suggest_admin_pickups": "كتب في انتظار الاستلام",
-    "suggest_admin_add_book": "إضافة كتاب إلى الفهرس"
+    "suggest_admin_add_book": "إضافة كتاب إلى الفهرس",
+    "not_done": "لم يُنفَّذ أي شيء",
+    "done": {
+      "default": "تم",
+      "create_book": "تمت إضافة الكتاب إلى الفهرس",
+      "add_copies": "تمت إضافة النسخ",
+      "archive_book": "تمت أرشفة الكتاب",
+      "create_category": "تم إنشاء التصنيف",
+      "approve_request": "تم قبول الطلب",
+      "reject_request": "تم رفض الطلب",
+      "cancel_request": "تم إلغاء الطلب",
+      "mark_picked_up": "تم تسجيل الاستلام",
+      "set_cover": "تم تحديث الغلاف"
+    },
+    "covers_for": "أغلفة وجدتها لـ «{title}»",
+    "pick_cover": "اخترت الغلاف رقم {n}",
+    "covers_hint": "اضغط على غلاف أو اكتب رقمه. لا يتغير شيء قبل تأكيدك."
   }
 }

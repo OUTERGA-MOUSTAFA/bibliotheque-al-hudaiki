@@ -18,7 +18,12 @@ export interface AssistantBook {
 export type AssistantAction =
   | { type: 'navigate'; page: string; path: string }
   // Demande envoyée par l'agent après le « oui » du lecteur (carte d'information, sans bouton d'action)
-  | { type: 'request_created'; request_id: number; book_id: number; titre: string; borrow_days: number; date_retrait?: string | null };
+  | { type: 'request_created'; request_id: number; book_id: number; titre: string; borrow_days: number; date_retrait?: string | null }
+  // Résultat RÉEL d'une action exécutée par le serveur après le « oui » (seule preuve qu'elle est faite)
+  | { type: 'action_done'; action: string; label: string }
+  | { type: 'action_not_done'; reason: string | null }
+  // Couvertures trouvées par l'agent (Google Books, Open Library) : l'admin en choisit une par son numéro
+  | { type: 'cover_choices'; book_id: number; titre: string; images: { n: number; url: string; source: string; label: string }[] };
 
 export interface ChatMessage {
   id: string;

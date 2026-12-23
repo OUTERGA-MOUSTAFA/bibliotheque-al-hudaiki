@@ -754,6 +754,22 @@
     "thinking_slow": "Je vérifie le catalogue et le stock, encore quelques secondes…",
     "pickup_on": "Retrait : {date}",
     "suggest_admin_pickups": "Livres à retirer",
-    "suggest_admin_add_book": "Ajouter un livre au catalogue"
+    "suggest_admin_add_book": "Ajouter un livre au catalogue",
+    "not_done": "Rien n'a été fait",
+    "done": {
+      "default": "Fait",
+      "create_book": "Livre ajouté au catalogue",
+      "add_copies": "Exemplaires ajoutés",
+      "archive_book": "Livre archivé",
+      "create_category": "Catégorie créée",
+      "approve_request": "Demande approuvée",
+      "reject_request": "Demande refusée",
+      "cancel_request": "Demande annulée",
+      "mark_picked_up": "Retrait enregistré",
+      "set_cover": "Couverture mise à jour"
+    },
+    "covers_for": "Couvertures trouvées pour « {title} »",
+    "pick_cover": "Je choisis la couverture n°{n}",
+    "covers_hint": "Cliquez sur une couverture ou écrivez son numéro. Rien ne change avant votre confirmation."
   }
 }

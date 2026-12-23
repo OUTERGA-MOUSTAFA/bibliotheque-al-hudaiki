@@ -79,6 +79,9 @@ class AiAssistantTest extends TestCase
     }
 
     // Simule Gemini : routeur (JSON), modèle de conversation (réponses en file), embeddings
+    /** @var array<string, mixed> morceau d'URL => réponse */
+    private array $autresServices = [];
+
     private function fakeGemini(array $reponsesChat, array $analyse = []): void
     {
         $analyse += ['intent' => 'search_books', 'language' => 'fr', 'search_query' => null, 'langue_livre' => null, 'only_available' => false];
@@ -86,6 +89,13 @@ class AiAssistantTest extends TestCase
         Http::fake(function (Request $request) use (&$reponsesChat, $analyse) {
             $this->envoyees[] = $request;
             $url = $request->url();
+
+            // Autres services (Google Books, Open Library…) : réponses préparées par le test
+            foreach ($this->autresServices as $morceau => $reponse) {
+                if (str_contains($url, $morceau)) {
+                    return $reponse;
+                }
+            }
 
             if (str_contains($url, ':batchEmbedContents')) {
                 return Http::response(['embeddings' => array_map(
@@ -362,7 +372,7 @@ class AiAssistantTest extends TestCase
         $this->fakeGemini([
             self::appel('propose_book_request', ['book_id' => $book->id, 'borrow_days' => 10, 'pickup_date' => self::demain()]),
             [['text' => 'Je confirme la demande pour 10 jours ?']],
-            // Le modèle essaie de changer de livre au moment du « oui » : ignoré, c'est l'action retenue qui part
+            // Au « oui », le serveur envoie l'action retenue ; un appel du modèle (même avec un autre livre) n'y change rien
             self::appel('confirm_action', ['book_id' => 999]),
             [['text' => 'C\'est envoyé !']],
         ]);
@@ -782,17 +792,27 @@ class AiAssistantTest extends TestCase
         foreach ($etapes as [$outil, $args, $intention]) {
             $this->analyses[] = ['intent' => $intention];
             $this->analyses[] = ['intent' => 'confirm_request'];
-            array_push($reponses, self::appel($outil, $args), [['text' => 'Je confirme ?']], self::appel('confirm_action'), [['text' => 'Fait.']]);
+            // Au « oui », c'est le serveur qui exécute : le modèle ne fait que formuler le résultat
+            array_push($reponses, self::appel($outil, $args), [['text' => 'Je confirme ?']], [['text' => 'Fait.']]);
         }
         $this->fakeGemini($reponses);
 
         foreach ($etapes as $etape) {
             $this->postJson('/api/assistant/chat', ['message' => 'demande'])->assertOk();
             $derniere = $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
-            $this->assertSame('done', $this->dernierResultat()['status'], json_encode($this->dernierResultat()));
+            $this->assertSame('done', $this->resultatConfirmation()['status'], json_encode($this->resultatConfirmation()));
         }
 
         return $derniere;
+    }
+
+    // Résultat de la confirmation exécutée par le serveur, tel que transmis au modèle dans le prompt
+    private function resultatConfirmation(): array
+    {
+        $systeme = collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), config('ai.gemini.chat_model')))->last()['systemInstruction']['parts'][0]['text'];
+        preg_match('/## RESULT OF THE USER\'S CONFIRMATION[^\n]*\n(\{.*\})\n/u', $systeme, $m);
+
+        return json_decode($m[1] ?? 'null', true) ?? [];
     }
 
     private function dernierResultat(): array
@@ -930,7 +950,7 @@ class AiAssistantTest extends TestCase
 
         $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
 
-        $this->assertSame('This action is not allowed for this user.', $this->dernierResultat()['reason']);
+        $this->assertSame('This action is not allowed for this user.', $this->resultatConfirmation()['reason']);
         $this->assertSame(LoanRequest::EN_ATTENTE, $demande->fresh()->statut);
         // Et les outils prepare_* admin n'existent pas pour lui
         $this->assertNotContains('prepare_approve_request', collect((new \App\Services\Ai\AgentTools($lecteur, false, app(BookRetriever::class), app(LoanService::class)))->declarations())->pluck('name'));
@@ -952,5 +972,156 @@ class AiAssistantTest extends TestCase
 
         $this->assertSame('not_done', $this->dernierResultat()['status']);
         $this->assertSame('disponible', $book->fresh()->statut);
+    }
+
+    // ───────────── L'agent ne peut pas mentir sur une action ─────────────
+
+    public function test_le_serveur_execute_le_oui_meme_si_le_modele_n_appelle_rien_et_montre_une_carte_vraie(): void
+    {
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_create_book', ['titre' => 'LangChain4j en action', 'langue' => 'en', 'stock' => 15], 'admin_catalog'])
+            ->assertJsonPath('actions.0.type', 'action_done')
+            ->assertJsonPath('actions.0.action', 'create_book')
+            ->assertJsonPath('actions.0.label', 'LangChain4j en action · 15 ×');
+
+        $this->assertSame(15, Book::where('titre', 'LangChain4j en action')->sole()->stock);
+        $this->assertSame('create_book', AiAction::sole()->action);
+    }
+
+    public function test_un_ah_tout_court_confirme_meme_si_l_analyse_se_trompe(): void
+    {
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        // Le routeur classe « ah » comme une nouvelle demande de catalogue : le code reconnaît quand même le « oui »
+        $this->analyses = [['intent' => 'admin_catalog'], ['intent' => 'admin_catalog']];
+        $this->fakeGemini([self::appel('prepare_create_category', ['nom_fr' => 'Informatique', 'nom_ar' => 'معلوميات']), [['text' => 'Je crée ?']], [['text' => 'Fait.']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Crée la catégorie Informatique'])->assertOk();
+        $this->postJson('/api/assistant/chat', ['message' => 'ah'])->assertOk()
+            ->assertJsonPath('intent', 'confirm_request')
+            ->assertJsonPath('actions.0.type', 'action_done');
+
+        $this->assertSame('معلوميات', \App\Models\Category::where('nom_fr', 'Informatique')->sole()->nom_ar);
+    }
+
+    public function test_un_oui_avec_un_changement_n_execute_pas(): void
+    {
+        $this->assertFalse(\App\Services\Ai\LibraryAgent::estUnOui('ah walakin 5'));
+        $this->assertFalse(\App\Services\Ai\LibraryAgent::estUnOui('oui mais 7 jours'));
+        $this->assertTrue(\App\Services\Ai\LibraryAgent::estUnOui('واخا'));
+        $this->assertTrue(\App\Services\Ai\LibraryAgent::estUnOui('Oui !'));
+    }
+
+    public function test_oui_sans_rien_en_attente_le_dit_au_lieu_de_mentir(): void
+    {
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->analyses = [['intent' => 'confirm_request']];
+        $this->fakeGemini([[['text' => 'Rien n\'était prêt, je prépare le livre.']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk()
+            ->assertJsonPath('actions.0.type', 'action_not_done');
+
+        $this->assertSame('not_done', $this->resultatConfirmation()['status']);
+        $this->assertSame(0, AiAction::count());
+    }
+
+    public function test_un_succes_annonce_sans_action_est_signale(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $this->fakeGemini([[['text' => 'كتاب LangChain4j كاين دابا في الفهرس (تمت إضافته).']]], ['intent' => 'admin_catalog', 'language' => 'ar']);
+
+        $reponse = $this->postJson('/api/assistant/chat', ['message' => 'zid liya ktab LangChain4j'])->assertOk()->json('reply');
+
+        $this->assertStringContainsString('لم يُنفَّذ أي إجراء', $reponse);
+        $this->assertSame(0, Book::where('titre', 'like', '%LangChain4j%')->count());
+    }
+
+    // ───────────── Couvertures : l'admin choisit parmi des images trouvées par l'agent ─────────────
+
+    private function servicesDeCouvertures(): void
+    {
+        $this->autresServices = [
+            'googleapis.com/books' => Http::response(['items' => [
+                ['volumeInfo' => ['title' => 'LangChain4j in Action', 'authors' => ['A. Dev'], 'imageLinks' => ['thumbnail' => 'http://books.google.com/books/content?id=AbC&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api']]],
+                ['volumeInfo' => ['title' => 'Sans image']],
+                // Adresse hors des services autorisés : jamais proposée
+                ['volumeInfo' => ['title' => 'Piège', 'imageLinks' => ['thumbnail' => 'https://evil.example.com/x.jpg']]],
+            ]]),
+            'openlibrary.org/search.json' => Http::response(['docs' => [['title' => 'LangChain4j', 'author_name' => ['B. Auteur'], 'cover_i' => 12345], ['title' => 'Sans couverture']]]),
+        ];
+    }
+
+    public function test_l_agent_montre_des_couvertures_numerotees_puis_met_celle_choisie(): void
+    {
+        $this->servicesDeCouvertures();
+        $book = Book::factory()->create(['titre' => 'LangChain4j', 'image' => Book::IMAGE_PAR_DEFAUT]);
+        $envois = [];
+        $this->app->instance(\App\Services\ImageUploader::class, new class($envois) extends \App\Services\ImageUploader {
+            public function __construct(private array &$envois) {}
+
+            public function envoyerDepuisUrl(string $url, string $folder): array
+            {
+                $this->envois[] = [$url, $folder];
+
+                return ['url' => 'https://res.cloudinary.com/x/image/upload/v1/al-hudaiki/books/couv.webp', 'public_id' => 'al-hudaiki/books/couv'];
+            }
+        });
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->analyses = [['intent' => 'admin_catalog'], ['intent' => 'admin_catalog'], ['intent' => 'confirm_request']];
+        $this->fakeGemini([
+            self::appel('find_cover_images', ['book_id' => $book->id]), [['text' => 'Laquelle ?']],
+            self::appel('prepare_set_cover', ['book_id' => $book->id, 'choice' => 2]), [['text' => 'Je confirme ?']],
+            [['text' => 'Couverture mise.']],
+        ]);
+
+        $choix = $this->postJson('/api/assistant/chat', ['message' => 'zid tswira l LangChain4j'])->assertOk()
+            ->assertJsonPath('actions.0.type', 'cover_choices')
+            ->json('actions.0.images');
+        // https, sans coin corné, grande taille ; Google + Open Library ; adresse piégée écartée
+        $this->assertSame([
+            ['n' => 1, 'url' => 'https://books.google.com/books/content?id=AbC&printsec=frontcover&img=1&zoom=0&source=gbs_api', 'source' => 'Google Books', 'label' => 'LangChain4j in Action — A. Dev'],
+            ['n' => 2, 'url' => 'https://covers.openlibrary.org/b/id/12345-L.jpg', 'source' => 'Open Library', 'label' => 'LangChain4j — B. Auteur'],
+        ], $choix);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Je choisis la couverture n°2'])->assertOk();
+        $this->assertSame(Book::IMAGE_PAR_DEFAUT, $book->fresh()->image); // rien tant que ce n'est pas confirmé
+
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk()
+            ->assertJsonPath('actions.0.type', 'action_done')
+            ->assertJsonPath('actions.0.action', 'set_cover');
+
+        $this->assertSame([['https://covers.openlibrary.org/b/id/12345-L.jpg', 'books']], $envois);
+        $this->assertSame('https://res.cloudinary.com/x/image/upload/v1/al-hudaiki/books/couv.webp', $book->fresh()->image);
+        $this->assertSame('set_cover', AiAction::sole()->action);
+    }
+
+    public function test_un_numero_de_couverture_inexistant_ou_sans_recherche_est_refuse(): void
+    {
+        $book = Book::factory()->create();
+        Sanctum::actingAs($this->admin());
+        $this->fakeGemini([self::appel('prepare_set_cover', ['book_id' => $book->id, 'choice' => 1]), [['text' => '…']]], ['intent' => 'admin_catalog']);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'la 1'])->assertOk();
+
+        $this->assertSame('not_possible', $this->dernierResultat()['status']);
+    }
+
+    public function test_les_adresses_hors_google_books_et_open_library_sont_refusees(): void
+    {
+        $this->assertTrue(\App\Services\CoverFinder::adresseAutorisee('https://covers.openlibrary.org/b/id/1-L.jpg'));
+        $this->assertFalse(\App\Services\CoverFinder::adresseAutorisee('http://covers.openlibrary.org/b/id/1-L.jpg'));
+        $this->assertFalse(\App\Services\CoverFinder::adresseAutorisee('https://covers.openlibrary.org.evil.com/x.jpg'));
+        $this->assertFalse(\App\Services\CoverFinder::adresseAutorisee('https://user@books.google.com/x'));
+        $this->assertFalse(\App\Services\CoverFinder::adresseAutorisee('https://169.254.169.254/latest/meta-data'));
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        app(\App\Services\ImageUploader::class)->envoyerDepuisUrl('https://169.254.169.254/latest/meta-data', 'books');
+    }
+
+    public function test_un_lecteur_n_a_pas_les_outils_de_couverture(): void
+    {
+        $noms = collect((new \App\Services\Ai\AgentTools($this->lecteur(), false, app(BookRetriever::class), app(LoanService::class)))->declarations())->pluck('name');
+        $this->assertNotContains('find_cover_images', $noms);
+        $this->assertNotContains('prepare_set_cover', $noms);
     }
 }

@@ -10,6 +10,9 @@ use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
 use App\Services\CatalogueService;
+use App\Services\CoverFinder;
+use App\Services\ImageUploader;
+use Illuminate\Support\Facades\Cache;
 use App\Services\LoanService;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -43,7 +46,12 @@ class AgentTools
 
     // Actions que confirm_action peut exécuter, selon le rôle
     private const ACTIONS_LECTEUR = ['loan_request', 'cancel_request'];
-    private const ACTIONS_ADMIN = ['approve_request', 'reject_request', 'mark_picked_up', 'create_book', 'add_copies', 'archive_book', 'create_category'];
+    private const ACTIONS_ADMIN = ['approve_request', 'reject_request', 'mark_picked_up', 'create_book', 'add_copies', 'archive_book', 'create_category', 'set_cover'];
+
+    // La confirmation de ce tour a déjà été exécutée par le serveur (LibraryAgent) : le modèle ne la refait pas
+    private bool $confirmationFaite = false;
+    // Une action a vraiment été écrite en base pendant ce tour
+    private bool $aExecute = false;
 
     /** Livres et cartes à afficher dans l'interface, collectés pendant les appels d'outils */
     public array $livres = [];
@@ -81,13 +89,13 @@ class AgentTools
             ], ['page']),
         ];
 
-        $confirmer = $this->outil('confirm_action', 'Execute the pending action prepared earlier in this conversation (see MEMORY). ONLY when the user\'s LAST message clearly says yes / confirms it (by text or voice). The server executes exactly what was prepared.', $this->admin ? [] : [
+        $confirmer = $this->confirmationFaite ? null : $this->outil('confirm_action', 'Execute the pending action prepared earlier in this conversation (see MEMORY). ONLY when the user\'s LAST message clearly says yes / confirms it (by text or voice). The server executes exactly what was prepared.', $this->admin ? [] : [
             'borrow_days' => ['type' => 'INTEGER', 'description' => 'Only if the user changed the duration in their confirmation'],
             'pickup_date' => ['type' => 'STRING', 'description' => 'Only if the user changed the pickup day in their confirmation (YYYY-MM-DD, from the CALENDAR)'],
         ]);
 
         if (! $this->admin) {
-            return array_merge($commun, [
+            return array_values(array_filter(array_merge($commun, [
                 $this->outil('propose_book_request', 'Prepare a borrow request: checks stock, the borrowing rules and the pickup day. Nothing is sent yet: then ask the user to confirm in the chat. The librarian approves it afterwards.', [
                     'book_id' => ['type' => 'INTEGER'],
                     'borrow_days' => ['type' => 'INTEGER', 'description' => 'Wanted duration in days (default 14, capped by the book maximum)'],
@@ -99,10 +107,10 @@ class AgentTools
                 ], ['request_id']),
                 $this->outil('my_loans', "The user's current and recent loans with due dates and books to pick up."),
                 $this->outil('my_requests', "The user's borrow requests with their id, pickup day and status (waiting, approved, rejected, expired)."),
-            ]);
+            ])));
         }
 
-        return array_merge($commun, [
+        return array_values(array_filter(array_merge($commun, [
             $this->outil('list_pending_requests', 'Borrow requests waiting for a decision, each checked against current stock and the reader\'s eligibility, with the pickup day.'),
             $this->outil('check_request', 'Re-check one borrow request (stock + reader eligibility + pickup day).', [
                 'request_id' => ['type' => 'INTEGER'],
@@ -136,6 +144,14 @@ class AgentTools
             $this->outil('prepare_archive_book', 'Prepare removing a book from the catalogue (it is archived: hidden from readers, can be restored from Archives). Then ask the admin to confirm.', [
                 'book_id' => ['type' => 'INTEGER'],
             ], ['book_id']),
+            $this->outil('find_cover_images', 'Search cover images for a book (Google Books + Open Library) and SHOW them, numbered, to the admin in the chat. Then ask which number they choose.', [
+                'book_id' => ['type' => 'INTEGER'],
+                'query' => ['type' => 'STRING', 'description' => 'Optional other title / author to search, if the first results are wrong'],
+            ], ['book_id']),
+            $this->outil('prepare_set_cover', 'Prepare using cover number N (from the last find_cover_images) as the book cover. Then ask the admin to confirm.', [
+                'book_id' => ['type' => 'INTEGER'],
+                'choice' => ['type' => 'INTEGER', 'description' => 'Number of the chosen cover'],
+            ], ['book_id', 'choice']),
             $this->outil('prepare_create_category', 'Prepare a new category with its French AND Arabic name (translate the one the admin did not give). Then ask the admin to confirm.', [
                 'nom_fr' => ['type' => 'STRING'],
                 'nom_ar' => ['type' => 'STRING'],
@@ -151,7 +167,22 @@ class AgentTools
             $this->outil('find_reader', 'Find readers by first or last name. Returns summary data only (no contact details).', [
                 'name' => ['type' => 'STRING'],
             ], ['name']),
-        ]);
+        ])));
+    }
+
+    // Appelé par LibraryAgent quand l'utilisateur vient de dire « oui » : le SERVEUR exécute l'action retenue
+    // (le modèle ne peut ni oublier de le faire, ni prétendre l'avoir fait). Renvoie le vrai résultat.
+    public function executerConfirmation(): array
+    {
+        $resultat = $this->executer('confirm_action', []);
+        $this->confirmationFaite = true;
+
+        return $resultat;
+    }
+
+    public function aExecute(): bool
+    {
+        return $this->aExecute;
     }
 
     // fin kaytnffed kol outil bhal search_books
@@ -185,6 +216,8 @@ class AgentTools
                 'prepare_add_copies' => $this->prepareAddCopies((int) ($args['book_id'] ?? 0), $args['copies'] ?? null),
                 'prepare_archive_book' => $this->prepareArchive((int) ($args['book_id'] ?? 0)),
                 'prepare_create_category' => $this->prepareCreateCategory($args),
+                'find_cover_images' => $this->findCovers((int) ($args['book_id'] ?? 0), $args['query'] ?? null),
+                'prepare_set_cover' => $this->prepareSetCover((int) ($args['book_id'] ?? 0), (int) ($args['choice'] ?? 0)),
                 'library_stats' => $this->stats(),
                 'list_loans' => $this->listLoans((bool) ($args['late_only'] ?? false), isset($args['book_id']) ? (int) $args['book_id'] : null),
                 'find_reader' => $this->findReader((string) ($args['name'] ?? '')),
@@ -550,6 +583,67 @@ class AgentTools
             'create the category "' . ($donnees['nom_fr'] ?? '') . '" / "' . ($donnees['nom_ar'] ?? '') . '"', ['category' => $donnees]);
     }
 
+    // ── Couvertures : l'admin voit les images, choisit un numéro, puis confirme ──
+
+    private function cleCouvertures(): string
+    {
+        return 'ai:covers:' . $this->user->id;
+    }
+
+    private function findCovers(int $id, mixed $requete): array
+    {
+        $book = $this->trouverLivre($id);
+        if (! $book) {
+            return ['status' => 'not_possible', 'reason' => 'Book not found'];
+        }
+        $images = app(CoverFinder::class)->chercher($book, is_string($requete) ? $requete : null);
+        if (! $images) {
+            return ['status' => 'none_found', 'book' => $book->titre, 'note' => 'No cover found. Offer to search with another title or author, or to add the image on the Books page.'];
+        }
+
+        // Retenues côté serveur : le choix se fait par numéro, jamais par une adresse donnée par le modèle
+        Cache::put($this->cleCouvertures(), ['book_id' => $book->id, 'images' => $images], now()->addMinutes(30));
+        $this->actions[] = ['type' => 'cover_choices', 'book_id' => $book->id, 'titre' => $book->titre, 'images' => $images];
+
+        return ['status' => 'shown_to_admin', 'book' => $book->titre, 'count' => count($images),
+            'covers' => array_map(fn($i) => ['number' => $i['n'], 'source' => $i['source'], 'label' => $i['label']], $images),
+            'note' => 'The numbered images are shown in the chat. Ask which number to use.'];
+    }
+
+    private function prepareSetCover(int $id, int $choix): array
+    {
+        $retenues = Cache::get($this->cleCouvertures());
+        if (! $retenues || (int) $retenues['book_id'] !== $id) {
+            return ['status' => 'not_possible', 'reason' => 'No covers were shown for this book: call find_cover_images first.'];
+        }
+        $image = collect($retenues['images'])->firstWhere('n', $choix);
+        if (! $image) {
+            return ['status' => 'not_possible', 'reason' => "There is no cover number {$choix} (1 to " . count($retenues['images']) . ').'];
+        }
+        $book = $this->trouverLivre($id);
+
+        return $this->proposer('set_cover', ['book_id' => $id, 'url' => $image['url'], 'source' => $image['source']],
+            "use cover n°{$choix} ({$image['source']}) for #{$id} {$book?->titre}", ['book' => $book?->titre, 'cover' => $choix]);
+    }
+
+    private function executerCouverture(array $d): array
+    {
+        $book = Book::findOrFail($d['book_id']);
+        // Revérifiée ici aussi : l'adresse vient de la liste du serveur et d'un service autorisé
+        $uploader = app(ImageUploader::class);
+        $image = $uploader->envoyerDepuisUrl($d['url'], 'books');
+        try {
+            $book->update(['image' => $image['url']]); // l'ancienne couverture est libérée (LibereImageCloudinary)
+        } catch (\Throwable $e) {
+            $uploader->supprimerParId($image['public_id']);
+            throw $e;
+        }
+        Cache::forget($this->cleCouvertures());
+        $this->afficherLivres([$book->fresh()->load('categorie')]);
+
+        return ['book_id' => $book->id, 'titre' => $book->titre, 'image' => $image['url']];
+    }
+
     // ───────────── Confirmation : exécution de l'action retenue ─────────────
 
     // Retient l'action (côté serveur) en attendant le « oui » ; rien n'est encore modifié
@@ -570,7 +664,12 @@ class AgentTools
     {
         $p = $this->conversation && $this->memoire ? $this->memoire->propositionValide($this->conversation) : null;
         if (! $p) {
-            return ['status' => 'not_done', 'reason' => 'Nothing is pending: prepare the action first, then wait for the user\'s yes.'];
+            $this->actions[] = ['type' => 'action_not_done', 'reason' => null];
+
+            return ['status' => 'not_done', 'reason' => 'Nothing was pending, so nothing was done. Prepare the action now with the right propose_/prepare_ tool, then ask the user to confirm again.'];
+        }
+        if ($this->confirmationFaite) {
+            return ['status' => 'not_done', 'reason' => 'The confirmation of this turn was already handled by the server (see RESULT OF THE USER\'S CONFIRMATION).'];
         }
         if ($this->intention !== 'confirm_request') {
             return ['status' => 'not_done', 'reason' => 'The user has not clearly confirmed. Ask them to confirm.'];
@@ -591,17 +690,46 @@ class AgentTools
                 'add_copies' => $this->executerAjout($d),
                 'archive_book' => $this->executerArchivage($d),
                 'create_category' => $this->executerCreationCategorie($d),
+                'set_cover' => $this->executerCouverture($d),
             };
         } catch (HttpExceptionInterface $e) {
-            return ['status' => 'not_done', 'reason' => $e->getMessage()];
+            return $this->pasFait($e->getMessage());
         } catch (ValidationException $e) {
-            return ['status' => 'not_done', 'reason' => collect($e->errors())->flatten()->first()];
+            return $this->pasFait(collect($e->errors())->flatten()->first());
         }
 
         $this->conversation->update(['proposition' => null]);
         AiAction::create(['user_id' => $this->user->id, 'action' => $p['action'], 'data' => $d, 'result' => $resultat]);
+        $this->aExecute = true;
+
+        // Carte « ✅ Fait » construite à partir du VRAI résultat (la demande d'emprunt a déjà sa carte)
+        if ($p['action'] !== 'loan_request') {
+            $this->actions[] = ['type' => 'action_done', 'action' => $p['action'], 'label' => $this->etiquette($p['action'], $d, $resultat)];
+        }
 
         return ['status' => 'done', 'action' => $p['action']] + $resultat;
+    }
+
+    private function pasFait(string $raison): array
+    {
+        $this->actions[] = ['type' => 'action_not_done', 'reason' => $raison];
+
+        return ['status' => 'not_done', 'reason' => $raison];
+    }
+
+    // Texte court de la carte « ✅ Fait », tiré des données réellement enregistrées
+    private function etiquette(string $action, array $d, array $r): string
+    {
+        return match ($action) {
+            'create_book' => ($r['titre'] ?? $d['titre'] ?? '') . ' · ' . ($r['stock'] ?? '') . ' ×',
+            'add_copies' => (Book::find($r['book_id'] ?? 0)?->titre ?? '') . ' · ' . ($r['stock'] ?? '') . ' ×',
+            'archive_book' => (string) ($r['titre'] ?? ''),
+            'create_category' => trim(($r['nom_fr'] ?? '') . ' / ' . ($r['nom_ar'] ?? ''), ' /'),
+            'approve_request', 'reject_request', 'cancel_request' => '#' . ($r['request_id'] ?? $d['request_id'] ?? '') . (isset($r['book']) ? ' · ' . $r['book'] : ''),
+            'mark_picked_up' => '#' . ($r['loan_id'] ?? ''),
+            'set_cover' => (string) ($r['titre'] ?? ''),
+            default => '',
+        };
     }
 
     private function executerDemande(array $d, array $args): array

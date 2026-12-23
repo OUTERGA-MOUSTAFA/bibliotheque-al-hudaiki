@@ -64,6 +64,29 @@ class ImageUploader
         }
     }
 
+    // Envoi depuis une adresse https d'un service autorisé (couverture choisie par l'admin dans l'assistant) :
+    // Cloudinary télécharge l'image lui-même, puis applique les mêmes réglages (WebP, taille max…)
+    /** @return array{url: string, public_id: string} */
+    public function envoyerDepuisUrl(string $url, string $folder): array
+    {
+        if (! CoverFinder::adresseAutorisee($url)) {
+            abort(422, __('Adresse d\'image non autorisée.'));
+        }
+
+        try {
+            $this->configurer();
+            $upload = (new UploadApi())->upload($url, array_merge(
+                ['folder' => self::DOSSIER . "/{$folder}", 'resource_type' => 'image'],
+                self::OPTIONS[$folder] ?? [],
+            ));
+
+            return ['url' => $upload['secure_url'], 'public_id' => $upload['public_id']];
+        } catch (\Throwable $e) {
+            Log::error('Upload Cloudinary (adresse) échoué', ['folder' => $folder, 'error' => $e->getMessage()]);
+            abort(502, __("L'envoi de l'image a échoué. Réessayez plus tard."));
+        }
+    }
+
     // Efface une image par son public_id (photos de profil : une image n'appartient qu'à un lecteur).
     // Jamais en dehors du dossier du site ; un échec est seulement noté dans les logs.
     public function supprimerParId(?string $publicId): void
