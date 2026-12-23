@@ -755,6 +755,8 @@
     "pickup_on": "Retrait : {date}",
     "suggest_admin_pickups": "Livres à retirer",
     "suggest_admin_add_book": "Ajouter un livre au catalogue",
+    "notice_title": "Détails techniques (visible par l’admin) : un modèle d’IA a échoué, un autre a répondu",
+    "notice_backup": "Mode secours : aucun modèle n’a pu utiliser les outils (détails pour l’admin)",
     "not_done": "Rien n'a été fait",
     "done": {
       "default": "Fait",

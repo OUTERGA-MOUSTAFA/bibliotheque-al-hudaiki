@@ -23,7 +23,9 @@ export type AssistantAction =
   | { type: 'action_done'; action: string; label: string }
   | { type: 'action_not_done'; reason: string | null }
   // Couvertures trouvées par l'agent (Google Books, Open Library) : l'admin en choisit une par son numéro
-  | { type: 'cover_choices'; book_id: number; titre: string; images: { n: number; url: string; source: string; label: string }[] };
+  | { type: 'cover_choices'; book_id: number; titre: string; images: { n: number; url: string; source: string; label: string }[] }
+  // Admin seulement : pourquoi un fournisseur d'IA a échoué pendant cette réponse (quota, requête refusée…)
+  | { type: 'ai_notice'; secours: boolean; details: string[] };
 
 export interface ChatMessage {
   id: string;

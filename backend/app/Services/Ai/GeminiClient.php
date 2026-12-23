@@ -13,6 +13,9 @@ use RuntimeException;
 // La clé part dans l'en-tête x-goog-api-key, jamais dans l'URL (elle finirait dans les logs).
 class GeminiClient
 {
+    // Raisons de fin qui sont un vrai blocage (sécurité, droits) : inutile d'essayer un autre modèle
+    private const BLOCAGES = ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY', 'OTHER'];
+
     // Génération de texte, avec outils (function calling) et/ou sortie JSON imposée.
     // $contents : historique au format Gemini [['role' => 'user'|'model', 'parts' => [...]], ...]
     // $timeout : délai max en secondes pour cet appel (sinon AI_TIMEOUT)
@@ -62,7 +65,13 @@ class GeminiClient
 
         $candidate = $response['candidates'][0] ?? null;
         if (! $candidate || empty($candidate['content']['parts'])) {
-            // Réponse bloquée (sécurité) ou vide : contenu vide plutôt qu'une erreur
+            $raison = (string) ($candidate['finishReason'] ?? $response['promptFeedback']['blockReason'] ?? 'EMPTY');
+            Log::warning('Gemini : réponse vide', ['role' => $this->role($model), 'raison' => $raison, 'tools' => count($tools)]);
+            // Avec des outils, une réponse vide est un échec (appel d'outil mal formé, réflexion trop longue…) :
+            // le modèle suivant prend le relais. Un blocage de sécurité reste une réponse vide.
+            if ($tools && ! in_array($raison, self::BLOCAGES, true)) {
+                throw new ReponseVide("Gemini : réponse vide ({$raison})");
+            }
             return ['role' => 'model', 'parts' => []];
         }
 
@@ -169,7 +178,9 @@ class GeminiClient
         } catch (RequestException $e) {
             if ($e->response->status() === 429) {
                 Log::warning('Gemini : quota dépassé (429)', ['path' => $path, 'error' => $e->response->json('error.message')]);
-                throw new QuotaDepasse('Quota Gemini dépassé', previous: $e);
+                $detail = $e->response->json('error.message');
+                // Le détail de Google dit quelle limite est atteinte (par minute, par jour…) : utile à l'admin
+                throw new QuotaDepasse('Quota Gemini dépassé' . (is_string($detail) ? ' : ' . mb_substr($detail, 0, 200) : ''), previous: $e);
             }
             if ($e->response->status() === 404 && str_starts_with($path, 'models/')) {
                 throw new ModeleIntrouvable('Modèle Gemini introuvable : ' . strtok($path, ':'), previous: $e);
@@ -180,7 +191,9 @@ class GeminiClient
                 'status' => $e->response->status(),
                 'error' => $e->response->json('error.message'),
             ]);
-            throw new RuntimeException('Gemini a refusé la requête (' . $e->response->status() . ')', previous: $e);
+            $message = $e->response->json('error.message');
+            throw new RuntimeException('Gemini a refusé la requête (' . $e->response->status() . ')'
+                . (is_string($message) ? ' : ' . mb_substr($message, 0, 160) : ''), previous: $e);
         } catch (ConnectionException $e) {
             Log::warning('Gemini : injoignable', ['path' => $path, 'error' => $e->getMessage()]);
             throw new RuntimeException('Gemini est injoignable', previous: $e);

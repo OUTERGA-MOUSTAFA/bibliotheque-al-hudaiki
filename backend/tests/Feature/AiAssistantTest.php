@@ -15,6 +15,7 @@ use App\Services\LoanService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
@@ -722,7 +723,8 @@ class AiAssistantTest extends TestCase
         });
 
         $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertOk()->assertJsonPath('reply', 'Bonjour ! Que puis-je faire pour vous ?');
-        $this->assertSame(1, collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'generativelanguage'))->count());
+        // Analyse (modèle léger) puis réponse (modèle principal) : chaque modèle Gemini a son propre quota
+        $this->assertSame(2, collect($this->envoyees)->filter(fn($r) => str_contains($r->url(), 'generativelanguage'))->count());
 
         $this->envoyees = [];
         $this->postJson('/api/assistant/chat', ['message' => 'Merci'])->assertOk();
@@ -766,6 +768,108 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Un livre sur le Maroc ?'])
             ->assertStatus(429)
             ->assertJsonPath('message', "L'assistant a atteint sa limite d'utilisation. Réessayez dans quelques minutes.");
+    }
+
+    /**
+     * Gemini « principal » renvoie $principal (une réponse HTTP) ; le modèle léger fait l'analyse (JSON, sans outils)
+     * puis, avec les outils, répond par $leger (parts successives).
+     */
+    private function geminiPrincipalEnEchec($principal, array $leger, array $analyse): void
+    {
+        Http::fake(function (Request $request) use ($principal, &$leger, $analyse) {
+            $this->envoyees[] = $request;
+            $url = $request->url();
+            if (str_contains($url, ':batchEmbedContents')) {
+                return Http::response(['embeddings' => array_map(fn($r) => ['values' => self::vecteur($r['content']['parts'][0]['text'])], $request['requests'])]);
+            }
+            if (str_contains($url, 'modele-principal-test')) {
+                return $principal;
+            }
+            if (! isset($request['tools'])) {
+                return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => json_encode($analyse + ['language' => 'fr', 'only_available' => false])]]]]]]);
+            }
+            return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => array_shift($leger) ?? [['text' => 'Fin.']]]]]]);
+        });
+    }
+
+    public function test_reponse_vide_du_modele_principal_le_modele_leger_fait_l_action(): void
+    {
+        $this->geminiPrincipalEnEchec(
+            Http::response(['candidates' => [['content' => ['role' => 'model'], 'finishReason' => 'MALFORMED_FUNCTION_CALL']]]),
+            [self::appel('prepare_create_book', ['titre' => 'LangChain4j', 'langue' => 'en', 'stock' => 2]), [['text' => 'J\'ajoute « LangChain4j » (2 exemplaires). Je confirme ?']]],
+            ['intent' => 'admin_catalog', 'search_query' => 'LangChain4j'],
+        );
+        Sanctum::actingAs($this->admin());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'zid liya كتاب LangChain4j'])
+            ->assertOk()
+            ->assertJsonPath('reply', 'J\'ajoute « LangChain4j » (2 exemplaires). Je confirme ?');
+
+        // Le modèle léger a reçu les outils de l'admin, et la suite du message est restée sur lui
+        $leger = collect($this->envoyees)->filter(fn($q) => str_contains($q->url(), 'modele-leger-test') && isset($q['tools']));
+        $this->assertCount(2, $leger);
+        $this->assertContains('prepare_create_book', collect($leger->first()['tools'][0]['functionDeclarations'])->pluck('name')->all());
+        $this->assertSame(1, collect($this->envoyees)->filter(fn($q) => str_contains($q->url(), 'modele-principal-test'))->count());
+        $this->assertSame(2048, $leger->first()['generationConfig']['maxOutputTokens']);
+
+        // L'admin voit la vraie cause ; Gemini n'est pas mis en pause pour une réponse vide
+        $notice = collect($r->json('actions'))->firstWhere('type', 'ai_notice');
+        $this->assertFalse($notice['secours']);
+        $this->assertStringContainsString('MALFORMED_FUNCTION_CALL', $notice['details'][0]);
+        $this->assertFalse(\App\Services\Ai\ChaineDeModeles::enPause('gemini'));
+        $this->assertFalse(Cache::has('ai:pause:gemini:modele-principal-test'));
+
+        // Le « oui » crée vraiment le livre
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
+        $this->assertDatabaseHas('books', ['titre' => 'LangChain4j', 'stock' => 2]);
+        $this->assertSame(1, AiAction::where('action', 'create_book')->count());
+    }
+
+    public function test_quota_du_modele_principal_le_leger_prend_le_relais_et_le_principal_est_en_pause(): void
+    {
+        $this->geminiPrincipalEnEchec(
+            Http::response(['error' => ['message' => 'You exceeded your current quota']], 429),
+            [[['text' => 'Voici les demandes en attente.']], [['text' => 'Encore là.']]],
+            ['intent' => 'admin_requests'],
+        );
+        Sanctum::actingAs($this->admin());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Les demandes ?'])->assertOk()->assertJsonPath('reply', 'Voici les demandes en attente.');
+        $this->assertStringContainsString('You exceeded your current quota', collect($r->json('actions'))->firstWhere('type', 'ai_notice')['details'][0]);
+        $this->assertTrue(Cache::has('ai:pause:gemini:modele-principal-test'));
+        $this->assertFalse(Cache::has('ai:pause:gemini:modele-leger-test'));
+
+        // Message suivant : le modèle principal en pause n'est plus appelé, et plus d'avertissement
+        $this->envoyees = [];
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Et maintenant ?'])->assertOk()->assertJsonPath('reply', 'Encore là.');
+        $this->assertFalse(collect($this->envoyees)->contains(fn($q) => str_contains($q->url(), 'modele-principal-test')));
+        $this->assertNull(collect($r->json('actions'))->firstWhere('type', 'ai_notice'));
+    }
+
+    public function test_un_lecteur_ne_voit_jamais_le_diagnostic(): void
+    {
+        $this->geminiPrincipalEnEchec(
+            Http::response(['error' => ['message' => 'Invalid JSON payload received.']], 400),
+            [[['text' => 'Bonjour !']]],
+            ['intent' => 'search_books'],
+        );
+        Sanctum::actingAs($this->lecteur());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Un livre ?'])->assertOk()->assertJsonPath('reply', 'Bonjour !');
+        $this->assertNull(collect($r->json('actions'))->firstWhere('type', 'ai_notice'));
+    }
+
+    public function test_requete_refusee_par_gemini_la_cause_de_google_est_dans_le_diagnostic(): void
+    {
+        $this->geminiPrincipalEnEchec(
+            Http::response(['error' => ['message' => 'Invalid JSON payload received. Unknown name "x"']], 400),
+            [[['text' => 'Réponse du modèle léger.']]],
+            ['intent' => 'admin_catalog'],
+        );
+        Sanctum::actingAs($this->admin());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Ajoute un livre'])->assertOk();
+        $this->assertStringContainsString('Invalid JSON payload received', collect($r->json('actions'))->firstWhere('type', 'ai_notice')['details'][0]);
     }
 
     public function test_un_fournisseur_sans_cle_est_ignore(): void

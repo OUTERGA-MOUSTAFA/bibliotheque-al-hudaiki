@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
-import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert } from 'lucide-react';
+import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert, Wrench } from 'lucide-react';
 import { useRouter } from '@/navigation';
 import type { AssistantAction, AssistantBook, ChatMessage } from '@/lib/assistant';
 import SimpleMarkdown from './SimpleMarkdown';
@@ -166,6 +166,20 @@ function ActionCard({ action, onNavigate, onAsk }: { action: AssistantAction; on
         </div>
         <p className="text-[11px] text-stone-500">{t('covers_hint')}</p>
       </div>
+    );
+  }
+
+  if (action.type === 'ai_notice') {
+    return (
+      <details className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] text-stone-600">
+        <summary className="cursor-pointer select-none flex items-center gap-1.5 font-medium">
+          <Wrench size={13} className="shrink-0" />
+          {t(action.secours ? 'notice_backup' : 'notice_title')}
+        </summary>
+        <ul className="mt-1.5 space-y-1 font-mono break-words" dir="ltr">
+          {action.details.map((d, i) => <li key={i}>{d}</li>)}
+        </ul>
+      </details>
     );
   }
 

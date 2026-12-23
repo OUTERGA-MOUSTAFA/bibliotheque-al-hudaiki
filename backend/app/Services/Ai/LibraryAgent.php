@@ -25,6 +25,11 @@ class LibraryAgent
     // Salutations, remerciements, hors sujet : réponse directe en un seul appel, sans outils (plus rapide)
     private const SANS_OUTILS = ['smalltalk', 'out_of_scope'];
 
+    /** @var list<string> échecs des fournisseurs pendant la réponse en cours (diagnostic pour l'admin) */
+    private array $echecs = [];
+
+    private bool $secours = false;
+
     public function __construct(
         private GeminiClient $gemini,
         private ChaineDeModeles $chaine,
@@ -92,6 +97,8 @@ class LibraryAgent
         }
 
         // Gemini kayjaweb, w ila 7taj kay3iyet 3la "outils".
+        $this->echecs = [];
+        $this->secours = false;
         $texte = $this->boucleOutils($contenus, $systeme, $outils, avecOutils: ! in_array($analyse['intent'], self::SANS_OUTILS, true));
 
         // Filet de sécurité : le modèle annonce une action réussie alors que rien n'a été exécuté pendant ce tour
@@ -102,11 +109,18 @@ class LibraryAgent
                 : '⚠️ Attention : aucune action n’a été exécutée dans ce message. Rien n’est fait tant que vous n’avez pas confirmé et que « ✅ Fait » ne s’affiche pas.');
         }
 
+        // Admin : la vraie cause quand un fournisseur a échoué (quota, requête refusée, réponse vide…),
+        // pour ne plus deviner. Jamais montré à un lecteur ; aucune clé dans ces messages.
+        $actions = $outils->actions;
+        if ($admin && ($this->echecs || $this->secours)) {
+            $actions[] = ['type' => 'ai_notice', 'secours' => $this->secours, 'details' => array_slice($this->echecs, 0, 6)];
+        }
+
         $reponse = [
             'reply' => $texte !== '' ? $texte : $this->messageDeSecours($analyse['language']),
             'intent' => $analyse['intent'],
             'books' => array_values($outils->livres),
-            'actions' => $outils->actions,
+            'actions' => $actions,
         ];
 
         [$question, $assistant] = $this->memoire->enregistrer($conversation, $message, $vocal, $reponse);
@@ -188,16 +202,21 @@ class LibraryAgent
                     $conversation,
                     $systeme,
                     $tour < $max ? $declarations : [],
-                    ['temperature' => 0.4, 'maxOutputTokens' => 1024],
+                    // 2048 : chez Gemini 3, la réflexion compte dans cette limite (1024 vidait parfois la réponse)
+                    ['temperature' => 0.4, 'maxOutputTokens' => 2048],
                 );
             } catch (QuotaDepasse $e) {
+                $this->echecs = $chaine->echecs();
                 throw $e; // tous les fournisseurs ont atteint leur quota : inutile d'insister
             } catch (\Throwable $e) {
+                $this->echecs = $chaine->echecs();
+                $this->secours = true;
                 // Tous les fournisseurs en échec : dernière chance avec le modèle léger de Gemini,
                 // avec les résultats d'outils déjà obtenus, plutôt qu'un « assistant indisponible »
                 Log::warning('Assistant IA : modèle principal en échec, réponse de secours', ['tour' => $tour, 'error' => $e->getMessage()]);
                 return $this->reponseDeSecours($debut, $systeme, $resultats, $outils);
             }
+            $this->echecs = $chaine->echecs();
 
             $appels = array_values(array_filter($contenu['parts'] ?? [], fn($p) => isset($p['functionCall'])));
             if (! $appels) {
@@ -250,19 +269,26 @@ class LibraryAgent
     // sans signatures propres au modèle principal) + les résultats d'outils déjà obtenus dans le prompt
     private function reponseDeSecours(array $conversation, string $systeme, array $resultats, AgentTools $outils): string
     {
-        $systeme .= "\n\nTools are unavailable now: answer in plain language only, never JSON or a function call.";
+        $systeme .= "\n\nTools are unavailable now (the AI service is overloaded): answer in plain language only, never JSON or a function call. "
+            . 'You can NOT do or prepare any action in this message: if the user asked for one, say it was not done and ask them to send the same message again in a minute.';
         if ($resultats) {
             $systeme .= "\n\n## TOOL RESULTS ALREADY OBTAINED FOR THIS MESSAGE (use them, tools are unavailable now)\n"
                 . json_encode($resultats, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
-        $contenu = $this->gemini->generate(
-            config('ai.gemini.router_model'),
-            $conversation,
-            $systeme,
-            config: ['temperature' => 0.4, 'maxOutputTokens' => 1024],
-            timeout: (int) config('ai.fallback_timeout', 20),
-        );
+        try {
+            $contenu = $this->gemini->generate(
+                config('ai.gemini.router_model'),
+                $conversation,
+                $systeme,
+                config: ['temperature' => 0.4, 'maxOutputTokens' => 2048],
+                timeout: (int) config('ai.fallback_timeout', 20),
+            );
+        } catch (\Throwable $e) {
+            // Tout est en panne : l'utilisateur reçoit « assistant indisponible » (et la cause est dans les logs)
+            Log::warning('Assistant IA : réponse de secours en échec', ['error' => mb_substr($e->getMessage(), 0, 300), 'echecs' => $this->echecs]);
+            throw $e;
+        }
 
         $texte = $this->texte($contenu);
 
