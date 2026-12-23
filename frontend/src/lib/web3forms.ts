@@ -14,7 +14,7 @@ export async function envoyerAWeb3Forms(contact: MessageContact): Promise<boolea
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         access_key: ACCESS_KEY,
-        subject: `[Contact] ${contact.sujet}`,
+        subject: `Bibliotique user: ${contact.sujet}`,
         from_name: 'Bibliothèque Al Hudaiki',
         name: contact.nom,
         email: contact.email, // Web3Forms s'en sert comme adresse de réponse
