@@ -29,7 +29,7 @@ class GeminiClient
 
         $body = array_filter([
             'systemInstruction' => $system ? ['parts' => [['text' => $system]]] : null,
-            'contents' => $contents,
+            'contents' => self::objets($contents),
             'tools' => $tools ? [['functionDeclarations' => $tools]] : null,
             'generationConfig' => $config ?: null,
             // Les filtres de sécurité par défaut de Google restent actifs
@@ -76,6 +76,26 @@ class GeminiClient
         }
 
         return $candidate['content'];
+    }
+
+    // Un appel d'outil sans paramètres revient de Gemini avec « args: {} », que PHP décode en tableau vide
+    // puis renvoie en « [] » (une liste) : Google refuse alors toute la requête (400 « Proto field is not
+    // repeating »). On renvoie toujours args / response comme des objets JSON.
+    private static function objets(array $contents): array
+    {
+        foreach ($contents as &$contenu) {
+            foreach ($contenu['parts'] ?? [] as $i => $part) {
+                // Seul un tableau VIDE devient « [] » : un tableau avec des clés part déjà comme un objet
+                if (isset($part['functionCall']) && ($part['functionCall']['args'] ?? []) === []) {
+                    $contenu['parts'][$i]['functionCall']['args'] = new \stdClass();
+                }
+                if (isset($part['functionResponse']) && ($part['functionResponse']['response'] ?? []) === []) {
+                    $contenu['parts'][$i]['functionResponse']['response'] = new \stdClass();
+                }
+            }
+        }
+
+        return $contents;
     }
 
     // Message vocal → texte, dans la langue et l'écriture d'origine (darija comprise).

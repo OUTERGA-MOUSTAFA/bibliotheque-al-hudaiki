@@ -872,6 +872,28 @@ class AiAssistantTest extends TestCase
         $this->assertStringContainsString('Invalid JSON payload received', collect($r->json('actions'))->firstWhere('type', 'ai_notice')['details'][0]);
     }
 
+    public function test_un_outil_sans_parametres_est_renvoye_a_gemini_avec_args_objet(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $tour = 0;
+        Http::fake(function (Request $request) use (&$tour) {
+            $this->envoyees[] = $request;
+            if (! isset($request['tools'])) {
+                return Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => json_encode(['intent' => 'admin_catalog', 'language' => 'fr', 'only_available' => false])]]]]]]);
+            }
+            // Vrai JSON de Google : « args »: {} (PHP le décode en tableau vide)
+            return ++$tour === 1
+                ? Http::response('{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"c1","name":"list_categories","args":{}},"thoughtSignature":"sig"}]}}]}', 200, ['Content-Type' => 'application/json'])
+                : Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Voici les catégories.']]]]]]);
+        });
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Les catégories ?'])->assertOk()->assertJsonPath('reply', 'Voici les catégories.');
+
+        $second = collect($this->envoyees)->filter(fn($r) => isset($r['tools']))->last();
+        $this->assertStringContainsString('"args":{}', $second->body());
+        $this->assertStringNotContainsString('"args":[]', $second->body());
+    }
+
     public function test_un_fournisseur_sans_cle_est_ignore(): void
     {
         config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);
