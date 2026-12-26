@@ -10,9 +10,12 @@ use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
 use App\Services\CatalogueService;
+use App\Services\LecteurService;
 use App\Services\CoverFinder;
 use App\Services\ImageUploader;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use App\Services\LoanService;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -45,10 +48,17 @@ class AgentTools
     ];
 
     // Actions que confirm_action peut exécuter, selon le rôle
-    private const ACTIONS_LECTEUR = ['loan_request', 'cancel_request'];
-    private const ACTIONS_ADMIN = ['approve_request', 'reject_request', 'mark_picked_up', 'create_book', 'add_copies', 'archive_book', 'create_category', 'set_cover'];
+    private const ACTIONS_LECTEUR = ['loan_request', 'cancel_request', 'renew_loan'];
+    private const ACTIONS_ADMIN = ['approve_request', 'reject_request', 'mark_picked_up', 'mark_returned', 'create_book', 'update_book',
+        'add_copies', 'archive_book', 'create_category', 'set_cover', 'archive_reader', 'restore_reader'];
 
-    // La confirmation de ce tour a déjà été exécutée par le serveur (LibraryAgent) : le modèle ne la refait pas
+    // Outils toujours donnés, quel que soit le sous-ensemble choisi par l'agent
+    private const TOUJOURS = ['navigate', 'confirm_action'];
+
+    // Sous-ensemble d'outils choisi par l'agent (Admin / Lecteur) pour cette intention ; null = tous ceux du rôle
+    private ?array $autorises = null;
+
+    // La confirmation de ce tour a déjà été exécutée par le serveur (Orchestrateur) : le modèle ne la refait pas
     private bool $confirmationFaite = false;
     // Une action a vraiment été écrite en base pendant ce tour
     private bool $aExecute = false;
@@ -67,9 +77,24 @@ class AgentTools
         private string $intention = '',
     ) {}
 
+    // L'agent choisi par l'orchestrateur ne donne au modèle que les outils utiles à cette demande
+    // (moins d'outils = moins d'appels mal formés chez les petits modèles). Le rôle reste vérifié à part.
+    public function limiterA(?array $noms): void
+    {
+        $this->autorises = $noms === null ? null : array_values(array_unique([...$noms, ...self::TOUJOURS]));
+    }
+
     // l-lista li kanwerriw l Gemini (chno y9der y3iyet 3lih).
     // Déclarations envoyées à Gemini (schéma OpenAPI)
     public function declarations(): array
+    {
+        $toutes = $this->declarationsDuRole();
+
+        return $this->autorises === null ? $toutes
+            : array_values(array_filter($toutes, fn($d) => in_array($d['name'], $this->autorises, true)));
+    }
+
+    private function declarationsDuRole(): array
     {
         $commun = [
             $this->outil('search_books', 'Search the library catalogue by meaning and keywords. Use it for any new book search or recommendation.', [
@@ -105,7 +130,14 @@ class AgentTools
                 $this->outil('prepare_cancel_request', "Prepare the cancellation of one of the user's own requests that is still waiting. Then ask the user to confirm.", [
                     'request_id' => ['type' => 'INTEGER'],
                 ], ['request_id']),
-                $this->outil('my_loans', "The user's current and recent loans with due dates and books to pick up."),
+                $this->outil('my_loans', "The user's current and recent loans: loan_id, due dates, books to pick up, and whether each loan can be renewed."),
+                $this->outil('prepare_renew_loan', 'Prepare renewing (extending) one of the user\'s current loans (checks the rules). Then ask the user to confirm.', [
+                    'loan_id' => ['type' => 'INTEGER', 'description' => 'From my_loans'],
+                ], ['loan_id']),
+                $this->outil('recommend_books', 'Recommend books for this reader: from their reading history (loans, favorites) or from a wish they describe. Books already read are left out.', [
+                    'based_on' => ['type' => 'STRING', 'description' => 'Optional wish: topic, author, mood, a book they liked'],
+                    'langue' => ['type' => 'STRING', 'enum' => ['ar', 'fr', 'en']],
+                ]),
                 $this->outil('my_requests', "The user's borrow requests with their id, pickup day and status (waiting, approved, rejected, expired)."),
             ])));
         }
@@ -126,6 +158,9 @@ class AgentTools
             $this->outil('prepare_mark_picked_up', 'Prepare marking that the reader came and took the book of this loan. Then ask the admin to confirm.', [
                 'loan_id' => ['type' => 'INTEGER'],
             ], ['loan_id']),
+            $this->outil('prepare_mark_returned', 'Prepare recording that the reader brought back the book of this loan (the copy goes back to stock). Then ask the admin to confirm.', [
+                'loan_id' => ['type' => 'INTEGER', 'description' => 'From list_loans or reader_details'],
+            ], ['loan_id']),
             $this->outil('list_categories', 'All categories with their id and their French and Arabic names.'),
             $this->outil('prepare_create_book', 'Prepare a new book in the catalogue (checked with the same rules as the Books page; warns about similar existing titles). Then ask the admin to confirm. The cover image is added later on the Books page.', [
                 'titre' => ['type' => 'STRING', 'description' => 'Exact title, in the book\'s own language'],
@@ -137,6 +172,17 @@ class AgentTools
                 'nombre_pages' => ['type' => 'INTEGER'],
                 'age_restriction' => ['type' => 'INTEGER', 'description' => 'Minimum age, if any'],
             ], ['titre', 'langue', 'stock']),
+            $this->outil('prepare_update_book', 'Prepare changing fields of an existing book (only the fields given change; same rules as the Books page). Then ask the admin to confirm.', [
+                'book_id' => ['type' => 'INTEGER'],
+                'titre' => ['type' => 'STRING'],
+                'langue' => ['type' => 'STRING', 'enum' => CatalogueService::LANGUES],
+                'categorie_id' => ['type' => 'INTEGER', 'description' => 'From list_categories'],
+                'description' => ['type' => 'STRING', 'description' => 'Max 555 characters'],
+                'max_borrow_days' => ['type' => 'INTEGER'],
+                'age_restriction' => ['type' => 'INTEGER'],
+                'nombre_pages' => ['type' => 'INTEGER'],
+                'stock' => ['type' => 'INTEGER', 'description' => 'Copies available now (to add received copies use prepare_add_copies)'],
+            ], ['book_id']),
             $this->outil('prepare_add_copies', 'Prepare adding new copies of an existing book to the stock. Then ask the admin to confirm.', [
                 'book_id' => ['type' => 'INTEGER'],
                 'copies' => ['type' => 'INTEGER', 'description' => 'Number of copies to add (1 to 100)'],
@@ -164,13 +210,22 @@ class AgentTools
                 'late_only' => ['type' => 'BOOLEAN'],
                 'book_id' => ['type' => 'INTEGER', 'description' => 'Only loans of this book'],
             ]),
-            $this->outil('find_reader', 'Find readers by first or last name. Returns summary data only (no contact details).', [
+            $this->outil('find_reader', 'Find readers by first or last name. Returns reader_id and summary data only (no contact details).', [
                 'name' => ['type' => 'STRING'],
             ], ['name']),
+            $this->outil('reader_details', 'One reader: account status, current loans (loan_id, due date, late), waiting requests, number of past loans. No contact details.', [
+                'reader_id' => ['type' => 'INTEGER', 'description' => 'From find_reader'],
+            ], ['reader_id']),
+            $this->outil('prepare_archive_reader', 'Prepare archiving (disabling) a reader account: they can no longer log in; restorable. Then ask the admin to confirm.', [
+                'reader_id' => ['type' => 'INTEGER'],
+            ], ['reader_id']),
+            $this->outil('prepare_restore_reader', 'Prepare re-activating an archived reader account. Then ask the admin to confirm.', [
+                'reader_id' => ['type' => 'INTEGER'],
+            ], ['reader_id']),
         ])));
     }
 
-    // Appelé par LibraryAgent quand l'utilisateur vient de dire « oui » : le SERVEUR exécute l'action retenue
+    // Appelé par l'Orchestrateur quand l'utilisateur vient de dire « oui » : le SERVEUR exécute l'action retenue
     // (le modèle ne peut ni oublier de le faire, ni prétendre l'avoir fait). Renvoie le vrai résultat.
     public function executerConfirmation(): array
     {
@@ -221,6 +276,13 @@ class AgentTools
                 'library_stats' => $this->stats(),
                 'list_loans' => $this->listLoans((bool) ($args['late_only'] ?? false), isset($args['book_id']) ? (int) $args['book_id'] : null),
                 'find_reader' => $this->findReader((string) ($args['name'] ?? '')),
+                'prepare_renew_loan' => $this->prepareRenew((int) ($args['loan_id'] ?? 0)),
+                'recommend_books' => $this->recommend($args['based_on'] ?? null, $args['langue'] ?? null),
+                'prepare_update_book' => $this->prepareUpdateBook($args),
+                'prepare_mark_returned' => $this->prepareReturned((int) ($args['loan_id'] ?? 0)),
+                'reader_details' => $this->readerDetails((int) ($args['reader_id'] ?? 0)),
+                'prepare_archive_reader' => $this->prepareArchiveReader((int) ($args['reader_id'] ?? 0)),
+                'prepare_restore_reader' => $this->prepareRestoreReader((int) ($args['reader_id'] ?? 0)),
             };
         } catch (\Throwable $e) {
             report($e);
@@ -353,13 +415,99 @@ class AgentTools
         $loans = $this->user->loans()->with('book:id,titre')->latest()->limit(10)->get();
 
         return ['loans' => $loans->map(fn(Loan $l) => [
+            'loan_id' => $l->id,
+            'book_id' => $l->book_id,
             'book' => $l->book?->titre,
             'borrowed_on' => $l->date_pret?->toDateString(),
             'due_on' => $l->date_retour_prevue?->toDateString(),
             'returned_on' => $l->date_retour_reelle?->toDateString(),
             'to_pick_up' => ! $l->retire_at && ! $l->date_retour_reelle,
             'late' => ! $l->date_retour_reelle && $l->date_retour_prevue?->lt(today()),
-        ])->all()];
+            'renew_blocked_reason' => $l->date_retour_reelle ? null : $this->loans->raisonProlongation($l, $this->user),
+        ])->all(), 'note' => 'To return a book, the reader brings it to the library desk: the librarian records it.'];
+    }
+
+    private function prepareRenew(int $id): array
+    {
+        $loan = $this->user->loans()->with('book:id,titre')->find($id);
+        if (! $loan) {
+            return ['status' => 'not_possible', 'reason' => 'This loan is not among the user\'s loans', 'current_loans' => $this->pretsEnCours()];
+        }
+        if ($raison = $this->loans->raisonProlongation($loan, $this->user)) {
+            return ['status' => 'not_possible', 'reason' => $raison, 'due_on' => $loan->date_retour_prevue?->toDateString()];
+        }
+        $nouvelle = $this->loans->nouvelleDateProlongee($loan)->toDateString();
+
+        return $this->proposer('renew_loan', ['loan_id' => $loan->id],
+            "renew loan #{$loan->id} {$loan->book?->titre}: return date {$loan->date_retour_prevue->toDateString()} → {$nouvelle}",
+            ['book' => $loan->book?->titre, 'due_on_now' => $loan->date_retour_prevue->toDateString(), 'due_on_after' => $nouvelle]);
+    }
+
+    // Prêts pas encore rendus de l'utilisateur (pour dire « vous n'avez pas emprunté ce livre » avec la vraie liste)
+    public function pretsEnCours(): array
+    {
+        return $this->user->loans()->whereNull('date_retour_reelle')->with('book:id,titre')->get()
+            ->map(fn(Loan $l) => ['loan_id' => $l->id, 'book' => $l->book?->titre, 'due_on' => $l->date_retour_prevue?->toDateString()])
+            ->all();
+    }
+
+    // Recommandations : un souhait décrit → recherche par le sens ; sinon les goûts (prêts, favoris).
+    // Les livres déjà lus sont écartés, ceux disponibles passent en premier.
+    private function recommend(mixed $base, mixed $langue): array
+    {
+        $langue = in_array($langue, ['ar', 'fr', 'en'], true) ? $langue : null;
+        $lus = $this->user->loans()->pluck('book_id')
+            ->merge($this->user->favorites()->pluck('book_id'))
+            ->unique()->values();
+
+        $base = is_string($base) && trim($base) !== '' ? mb_substr(trim($base), 0, 200) : null;
+        $livres = $base
+            ? $this->retriever->rechercher($base, ['langue' => $langue], limite: 10)
+            : $this->selonLesGouts($lus, $langue);
+
+        $livres = $livres->reject(fn(Book $b) => $lus->contains($b->id))
+            ->sortByDesc(fn(Book $b) => $b->stock > 0)
+            ->take(5)->values();
+        $this->afficherLivres($livres->all());
+
+        return [
+            'based_on' => $base ?? ($lus->isNotEmpty() ? 'reading history (loans and favorites)' : 'most borrowed books (no history yet)'),
+            'count' => $livres->count(),
+            'books' => $livres->map(fn(Book $b) => self::resumeLivre($b))->all(),
+        ];
+    }
+
+    private function selonLesGouts(Collection $lus, ?string $langue): Collection
+    {
+        $ids = [];
+        // Le livre « moyen » des lectures de l'utilisateur (pgvector), puis ses plus proches voisins
+        if ($lus->isNotEmpty() && BookIndexer::disponible()) {
+            try {
+                $marques = implode(',', array_fill(0, $lus->count(), '?'));
+                $ids = DB::table('book_embeddings as e')
+                    ->join('books as b', 'b.id', '=', 'e.book_id')
+                    ->whereNull('b.deleted_at')->where('b.statut', '!=', 'archive')
+                    ->whereNotIn('b.id', $lus->all())
+                    ->when($langue, fn($q) => $q->where('b.langue', $langue))
+                    ->orderByRaw("e.embedding <=> (SELECT AVG(embedding) FROM book_embeddings WHERE book_id IN ({$marques}))", $lus->all())
+                    ->limit(10)->pluck('b.id')->all();
+            } catch (\Throwable $e) {
+                $ids = [];
+            }
+        }
+        // Sans vecteurs : les mêmes catégories, puis les plus empruntés
+        if (! $ids) {
+            $categories = Book::whereIn('id', $lus->all())->whereNotNull('categorie_id')->pluck('categorie_id')->unique();
+            $ids = Book::where('statut', '!=', 'archive')
+                ->whereNotIn('id', $lus->all())
+                ->when($langue, fn($q) => $q->where('langue', $langue))
+                ->when($categories->isNotEmpty(), fn($q) => $q->orderByRaw('CASE WHEN categorie_id IN (' . $categories->map(fn($c) => (int) $c)->implode(',') . ') THEN 0 ELSE 1 END'))
+                ->orderByDesc('nb_emprunts')
+                ->limit(10)->pluck('id')->all();
+        }
+        $livres = Book::with('categorie')->whereIn('id', $ids)->get()->keyBy('id');
+
+        return collect($ids)->map(fn($id) => $livres[$id] ?? null)->filter()->values();
     }
 
     private function myRequests(): array
@@ -691,6 +839,11 @@ class AgentTools
                 'archive_book' => $this->executerArchivage($d),
                 'create_category' => $this->executerCreationCategorie($d),
                 'set_cover' => $this->executerCouverture($d),
+                'renew_loan' => $this->executerProlongation($d),
+                'update_book' => $this->executerModification($d),
+                'mark_returned' => $this->executerRetour($d),
+                'archive_reader' => $this->executerArchivageLecteur($d),
+                'restore_reader' => $this->executerRestaurationLecteur($d),
             };
         } catch (HttpExceptionInterface $e) {
             return $this->pasFait($e->getMessage());
@@ -727,7 +880,9 @@ class AgentTools
             'create_category' => trim(($r['nom_fr'] ?? '') . ' / ' . ($r['nom_ar'] ?? ''), ' /'),
             'approve_request', 'reject_request', 'cancel_request' => '#' . ($r['request_id'] ?? $d['request_id'] ?? '') . (isset($r['book']) ? ' · ' . $r['book'] : ''),
             'mark_picked_up' => '#' . ($r['loan_id'] ?? ''),
-            'set_cover' => (string) ($r['titre'] ?? ''),
+            'set_cover', 'update_book' => (string) ($r['titre'] ?? ''),
+            'renew_loan', 'mark_returned' => ($r['book'] ?? '') . (isset($r['due_on']) ? ' · ' . $r['due_on'] : ''),
+            'archive_reader', 'restore_reader' => (string) ($r['reader'] ?? ''),
             default => '',
         };
     }
@@ -788,6 +943,45 @@ class AgentTools
         return ['loan_id' => $loan->id, 'due_on' => $loan->date_retour_prevue?->toDateString()];
     }
 
+    private function executerProlongation(array $d): array
+    {
+        $loan = $this->loans->prolonger($this->user->loans()->findOrFail($d['loan_id']), $this->user)->load('book:id,titre');
+
+        return ['loan_id' => $loan->id, 'book' => $loan->book?->titre, 'due_on' => $loan->date_retour_prevue->toDateString(), 'renewals' => $loan->prolongations];
+    }
+
+    private function executerModification(array $d): array
+    {
+        $catalogue = app(CatalogueService::class);
+        // Revalidé au moment du « oui » (une catégorie a pu disparaître entre-temps)
+        $book = $catalogue->modifierLivre(Book::findOrFail($d['book_id']), $catalogue->validerModification($d['changes']))->load('categorie');
+        $this->afficherLivres([$book]);
+
+        return ['book_id' => $book->id, 'titre' => $book->titre, 'changed' => array_keys($d['changes'])];
+    }
+
+    private function executerRetour(array $d): array
+    {
+        $loan = $this->loans->rendre(Loan::findOrFail($d['loan_id']))->load('book:id,titre,stock');
+
+        return ['loan_id' => $loan->id, 'book' => $loan->book?->titre, 'returned_on' => $loan->date_retour_reelle?->toDateString(),
+            'copies_now' => (int) ($loan->book?->stock ?? 0)];
+    }
+
+    private function executerArchivageLecteur(array $d): array
+    {
+        $u = app(LecteurService::class)->archiver(User::findOrFail($d['reader_id']), $this->user);
+
+        return ['reader_id' => $u->id, 'reader' => $this->nomLecteur($u), 'account' => $u->statut];
+    }
+
+    private function executerRestaurationLecteur(array $d): array
+    {
+        $u = app(LecteurService::class)->restaurer(User::findOrFail($d['reader_id']));
+
+        return ['reader_id' => $u->id, 'reader' => $this->nomLecteur($u), 'account' => $u->statut];
+    }
+
     private function executerCreationLivre(array $d): array
     {
         $catalogue = app(CatalogueService::class);
@@ -845,6 +1039,8 @@ class AgentTools
             ->limit(20);
 
         return ['loans' => $query->get()->map(fn(Loan $l) => [
+            'loan_id' => $l->id,
+            'reader_id' => $l->user_id,
             'reader' => $l->user ? trim($l->user->prenom . ' ' . $l->user->nom) : null,
             'book' => $l->book?->titre,
             'due_on' => $l->date_retour_prevue?->toDateString(),
@@ -869,11 +1065,118 @@ class AgentTools
             ->get();
 
         return ['readers' => $lecteurs->map(fn(User $u) => [
+            'reader_id' => $u->id,
             'name' => trim($u->prenom . ' ' . $u->nom),
             'status' => $u->statut,
             'active_loans' => $u->active_loans,
             'late_loans' => $u->late_loans,
         ])->all()];
+    }
+
+    private function readerDetails(int $id): array
+    {
+        $u = User::find($id);
+        if (! $u) {
+            return ['status' => 'not_found', 'reason' => 'Reader not found'];
+        }
+        $prets = $u->loans()->whereNull('date_retour_reelle')->with('book:id,titre')->orderBy('date_retour_prevue')->get();
+
+        return [
+            'reader_id' => $u->id,
+            'name' => trim($u->prenom . ' ' . $u->nom),
+            'account' => $u->statut,
+            'is_admin' => $u->hasRole('admin'),
+            'member_since' => $u->created_at?->toDateString(),
+            'current_loans' => $prets->map(fn(Loan $l) => [
+                'loan_id' => $l->id,
+                'book' => $l->book?->titre,
+                'due_on' => $l->date_retour_prevue?->toDateString(),
+                'picked_up' => (bool) $l->retire_at,
+                'days_late' => max(0, (int) $l->date_retour_prevue->diffInDays(today(), false)),
+            ])->all(),
+            'waiting_requests' => $u->loanRequests()->enAttente()->with('book:id,titre')->get()
+                ->map(fn(LoanRequest $d) => ['request_id' => $d->id, 'book' => $d->book?->titre, 'pickup_date' => $d->date_retrait?->toDateString()])->all(),
+            'past_loans' => $u->loans()->whereNotNull('date_retour_reelle')->count(),
+        ];
+    }
+
+    private function prepareArchiveReader(int $id): array
+    {
+        $u = User::find($id);
+        if (! $u) {
+            return ['status' => 'not_possible', 'reason' => 'Reader not found'];
+        }
+        if ($raison = app(LecteurService::class)->raisonArchivage($u, $this->user)) {
+            return ['status' => 'not_possible', 'reason' => $raison];
+        }
+        $prets = $u->loans()->whereNull('date_retour_reelle')->count();
+
+        return $this->proposer('archive_reader', ['reader_id' => $u->id],
+            "archive the account of {$this->nomLecteur($u)} (#{$u->id}): they can no longer log in, restorable",
+            ['reader' => $this->nomLecteur($u), 'unreturned_loans_kept' => $prets]);
+    }
+
+    private function prepareRestoreReader(int $id): array
+    {
+        $u = User::find($id);
+        if (! $u) {
+            return ['status' => 'not_possible', 'reason' => 'Reader not found'];
+        }
+        if ($u->statut !== 'archive') {
+            return ['status' => 'not_possible', 'reason' => 'This account is already active'];
+        }
+
+        return $this->proposer('restore_reader', ['reader_id' => $u->id],
+            "re-activate the account of {$this->nomLecteur($u)} (#{$u->id})", ['reader' => $this->nomLecteur($u)]);
+    }
+
+    private function prepareReturned(int $id): array
+    {
+        $loan = Loan::with(['book:id,titre', 'user:id,nom,prenom'])->find($id);
+        if (! $loan) {
+            return ['status' => 'not_possible', 'reason' => 'Loan not found'];
+        }
+        if ($loan->date_retour_reelle) {
+            return ['status' => 'not_possible', 'reason' => 'This book was already returned on ' . $loan->date_retour_reelle->toDateString()];
+        }
+
+        return $this->proposer('mark_returned', ['loan_id' => $loan->id],
+            'record the return of loan #' . $loan->id . ': ' . $this->nomLecteur($loan->user) . " brought back {$loan->book?->titre}",
+            ['reader' => $this->nomLecteur($loan->user), 'book' => $loan->book?->titre, 'due_on' => $loan->date_retour_prevue?->toDateString(),
+                'days_late' => max(0, (int) $loan->date_retour_prevue->diffInDays(today(), false))]);
+    }
+
+    private const CHAMPS_MODIFIABLES = ['titre', 'langue', 'categorie_id', 'description', 'max_borrow_days', 'age_restriction', 'nombre_pages', 'stock'];
+
+    private function prepareUpdateBook(array $args): array
+    {
+        $book = $this->trouverLivre((int) ($args['book_id'] ?? 0));
+        if (! $book) {
+            return ['status' => 'not_possible', 'reason' => 'Book not found'];
+        }
+        $changes = array_filter(
+            array_map(fn($v) => is_string($v) ? trim($v) : $v, array_intersect_key($args, array_flip(self::CHAMPS_MODIFIABLES))),
+            fn($v) => $v !== null && $v !== '',
+        );
+        try {
+            $changes = app(CatalogueService::class)->validerModification($changes);
+        } catch (ValidationException $e) {
+            return ['status' => 'invalid', 'errors' => $e->errors()];
+        }
+        // Seuls les champs qui changent vraiment
+        $changes = array_filter($changes, fn($v, $k) => (string) $book->{$k} !== (string) $v, ARRAY_FILTER_USE_BOTH);
+        if (! $changes) {
+            return ['status' => 'not_possible', 'reason' => 'Nothing to change: give the new values (title, language, category, description, max days, age, pages or stock).'];
+        }
+        $this->afficherLivres([$book]);
+        $avantApres = collect($changes)->map(fn($v, $k) => ['from' => $book->{$k}, 'to' => $v])->all();
+        $doublon = isset($changes['titre'])
+            ? Book::where('id', '!=', $book->id)->whereLike('titre', str_replace(['%', '_'], ['\%', '\_'], $changes['titre']))->first(['id', 'titre', 'statut'])
+            : null;
+
+        return $this->proposer('update_book', ['book_id' => $book->id, 'changes' => $changes],
+            "update #{$book->id} {$book->titre}: " . collect($avantApres)->map(fn($c, $k) => "{$k} " . json_encode($c['from'], JSON_UNESCAPED_UNICODE) . ' → ' . json_encode($c['to'], JSON_UNESCAPED_UNICODE))->implode(', '),
+            ['book' => $book->titre, 'changes' => $avantApres, 'other_book_with_same_title' => $doublon?->toArray()]);
     }
 
     // ───────────── Utilitaires ─────────────

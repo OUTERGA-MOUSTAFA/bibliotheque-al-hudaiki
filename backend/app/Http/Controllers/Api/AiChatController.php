@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Services\Ai\GeminiClient;
-use App\Services\Ai\LibraryAgent;
+use App\Services\Ai\Orchestrateur;
 use App\Services\Ai\QuotaDepasse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -67,7 +67,7 @@ class AiChatController extends Controller
             || (strlen($debut) > 1 && ord($debut[0]) === 0xFF && (ord($debut[1]) & 0xE0) === 0xE0); // MP3 / AAC ADTS
     }
 
-    public function chat(Request $request, LibraryAgent $agent, GeminiClient $gemini)
+    public function chat(Request $request, Orchestrateur $agent, GeminiClient $gemini)
     {
         abort_unless(config('ai.enabled'), 503, __("L'assistant n'est pas disponible pour le moment."));
 

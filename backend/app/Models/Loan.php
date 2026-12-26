@@ -17,6 +17,7 @@ class Loan extends Model
         'date_retour_prevue',
         'date_retour_reelle',
         'retire_at',
+        'prolongations',
     ];
 
     protected $casts = [
@@ -24,6 +25,7 @@ class Loan extends Model
         'date_retour_prevue' => 'date',
         'date_retour_reelle' => 'date',
         'retire_at' => 'datetime',
+        'prolongations' => 'integer',
     ];
 
     protected static function booted(): void

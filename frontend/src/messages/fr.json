@@ -768,8 +768,15 @@
       "reject_request": "Demande refusée",
       "cancel_request": "Demande annulée",
       "mark_picked_up": "Retrait enregistré",
-      "set_cover": "Couverture mise à jour"
+      "set_cover": "Couverture mise à jour",
+      "renew_loan": "Prêt prolongé",
+      "update_book": "Livre modifié",
+      "mark_returned": "Retour enregistré",
+      "archive_reader": "Compte archivé",
+      "restore_reader": "Compte réactivé"
     },
+    "not_found": "« {title} » n’est pas dans le catalogue",
+    "ask_about": "Parle-moi de « {title} »",
     "covers_for": "Couvertures trouvées pour « {title} »",
     "pick_cover": "Je choisis la couverture n°{n}",
     "covers_hint": "Cliquez sur une couverture ou écrivez son numéro. Rien ne change avant votre confirmation."

@@ -533,7 +533,7 @@ class AiAssistantTest extends TestCase
 
     public function test_le_prompt_donne_le_bon_nom_a_l_assistant(): void
     {
-        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), false, 'fr', '', 'smalltalk');
+        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), new \App\Services\Ai\Agents\AgentLecteur(), 'fr', '', 'smalltalk');
         $this->assertStringContainsString('"Hudaigy"', $prompt);
         $this->assertStringContainsString('حظيكي', $prompt);
     }
@@ -586,7 +586,7 @@ class AiAssistantTest extends TestCase
 
     public function test_le_prompt_n_impose_plus_de_raisonnement_pas_a_pas(): void
     {
-        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), false, 'fr', '', 'search_books');
+        $prompt = \App\Services\Ai\Prompts::agent($this->lecteur(), new \App\Services\Ai\Agents\AgentLecteur(), 'fr', '', 'search_books');
         $this->assertStringNotContainsString('step by step', $prompt);
         $this->assertStringNotContainsString('Silent reasoning', $prompt);
         $this->assertStringContainsString('Examples of good behavior', $prompt);
@@ -627,7 +627,7 @@ class AiAssistantTest extends TestCase
 
     public function test_le_prompt_ne_montre_plus_d_appel_d_outil_en_json(): void
     {
-        $prompt = Prompts::agent($this->lecteur(), false, 'fr', '[]', 'my_account', '');
+        $prompt = Prompts::agent($this->lecteur(), new \App\Services\Ai\Agents\AgentLecteur(), 'fr', '[]', 'my_account', '');
         $this->assertStringNotContainsString('→ tool call', $prompt);
         $this->assertStringContainsString('ONLY through function calling', $prompt);
     }
@@ -894,6 +894,288 @@ class AiAssistantTest extends TestCase
         $this->assertStringNotContainsString('"args":[]', $second->body());
     }
 
+    // ───────────── Orchestrateur : agents, hooks anti-mensonge, nouveaux outils ─────────────
+
+    private function dernierSysteme(): string
+    {
+        return collect($this->envoyees)->filter(fn($r) => isset($r['tools']) || str_contains($r->url(), config('ai.gemini.chat_model')))
+            ->last()['systemInstruction']['parts'][0]['text'];
+    }
+
+    private function outilsEnvoyes(): array
+    {
+        $r = collect($this->envoyees)->filter(fn($r) => isset($r['tools']))->first();
+
+        return $r ? collect($r['tools'][0]['functionDeclarations'])->pluck('name')->all() : [];
+    }
+
+    public function test_l_orchestrateur_choisit_l_agent_selon_le_role_et_les_outils_selon_l_intention(): void
+    {
+        $this->fakeGemini([[['text' => 'Voici.']]], ['intent' => 'admin_catalog']);
+        Sanctum::actingAs($this->admin());
+        $this->postJson('/api/assistant/chat', ['message' => 'Modifie un livre'])->assertOk()->assertJsonPath('agent', 'admin_agent');
+
+        $outils = $this->outilsEnvoyes();
+        $this->assertContains('prepare_update_book', $outils);
+        $this->assertContains('confirm_action', $outils);
+        // Catalogue : pas les outils des demandes ni des lecteurs (moins d'outils, moins d'erreurs du modèle)
+        $this->assertNotContains('list_pending_requests', $outils);
+        $this->assertNotContains('prepare_archive_reader', $outils);
+        $this->assertStringContainsString('you are the Admin Agent', $this->dernierSysteme());
+    }
+
+    public function test_le_lecteur_a_le_user_agent_et_ses_outils(): void
+    {
+        $this->fakeGemini([[['text' => 'Voici.']]], ['intent' => 'recommend_books']);
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/assistant/chat', ['message' => 'Que lire ?'])->assertOk()->assertJsonPath('agent', 'user_agent');
+        $this->assertContains('recommend_books', $this->outilsEnvoyes());
+        $this->assertNotContains('prepare_update_book', $this->outilsEnvoyes());
+        $this->assertStringContainsString('you are the User Agent', $this->dernierSysteme());
+    }
+
+    public function test_livre_introuvable_le_modele_qui_ment_est_corrige_avec_les_livres_proches(): void
+    {
+        $proche = Book::factory()->create(['titre' => "Le Jardin d'Agadir", 'stock' => 2]);
+        // Le modèle prétend que le livre existe
+        $this->fakeGemini([[['text' => 'Oui, **Le Jardin des Brumes** est disponible, 2 exemplaires !']]],
+            ['intent' => 'book_details', 'book_title' => 'Le Jardin des Brumes', 'search_query' => 'Le Jardin des Brumes']);
+        Sanctum::actingAs($this->lecteur());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Vous avez Le Jardin des Brumes ?'])->assertOk();
+
+        $this->assertStringStartsWith('Je n’ai pas trouvé « Le Jardin des Brumes » dans le catalogue', $r->json('reply'));
+        $this->assertStringContainsString("Le Jardin d'Agadir", $r->json('reply'));
+        $this->assertSame(['type' => 'book_not_found', 'query' => 'Le Jardin des Brumes', 'suggestions' => ["Le Jardin d'Agadir"]],
+            collect($r->json('actions'))->firstWhere('type', 'book_not_found'));
+        $this->assertContains($proche->id, collect($r->json('books'))->pluck('id')->all());
+        // Le modèle avait reçu le fait vérifié
+        $this->assertStringContainsString('NOT IN THE CATALOGUE: there is NO book titled "Le Jardin des Brumes"', $this->dernierSysteme());
+    }
+
+    public function test_livre_introuvable_bien_annonce_la_reponse_du_modele_est_gardee(): void
+    {
+        $this->fakeGemini([[['text' => 'ما لقيتش هاد الكتاب فالمكتبة، بغيتي شي حاجة أخرى؟']]],
+            ['intent' => 'book_details', 'language' => 'ar', 'book_title' => 'LangChain4j']);
+        Sanctum::actingAs($this->lecteur());
+
+        $this->postJson('/api/assistant/chat', ['message' => 'wach kayn LangChain4j?'])->assertOk()
+            ->assertJsonPath('reply', 'ما لقيتش هاد الكتاب فالمكتبة، بغيتي شي حاجة أخرى؟');
+    }
+
+    public function test_le_titre_est_retrouve_malgre_accents_et_fautes(): void
+    {
+        $book = Book::factory()->create(['titre' => 'Les Misérables', 'stock' => 1]);
+        $this->fakeGemini([[['text' => 'Oui, nous l’avons.']]], ['intent' => 'book_details', 'book_title' => 'les miserable']);
+        Sanctum::actingAs($this->lecteur());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Vous avez les miserable ?'])->assertOk()->assertJsonPath('reply', 'Oui, nous l’avons.');
+        $this->assertNull(collect($r->json('actions'))->firstWhere('type', 'book_not_found'));
+        $this->assertStringContainsString("EXISTS in the catalogue: book_id {$book->id}", $this->dernierSysteme());
+    }
+
+    public function test_un_livre_sans_exemplaire_annonce_disponible_est_corrige(): void
+    {
+        Book::factory()->create(['titre' => 'Contes du Souss', 'stock' => 0, 'statut' => 'emprunte']);
+        $this->fakeGemini([[['text' => 'Contes du Souss est disponible, passez quand vous voulez.']]], ['intent' => 'book_details', 'book_title' => 'Contes du Souss']);
+        Sanctum::actingAs($this->lecteur());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Contes du Souss est dispo ?'])->assertOk();
+        $this->assertStringContainsString('⚠️ Correction : **Contes du Souss** n’a aucun exemplaire disponible', $r->json('reply'));
+    }
+
+    public function test_rendre_un_livre_jamais_emprunte_le_serveur_le_dit_avec_les_vrais_emprunts(): void
+    {
+        $lecteur = $this->lecteur();
+        Book::factory()->create(['titre' => 'Les Brumes du Sud', 'stock' => 1]);
+        $emprunte = Book::factory()->create(['titre' => 'حكايات من سوس', 'stock' => 1]);
+        Loan::create(['book_id' => $emprunte->id, 'user_id' => $lecteur->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(10)]);
+        $this->fakeGemini([[['text' => 'Bien sûr, déposez Les Brumes du Sud à l’accueil.']]], ['intent' => 'return_book', 'book_title' => 'Les Brumes du Sud']);
+        Sanctum::actingAs($lecteur);
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'Je veux rendre Les Brumes du Sud'])->assertOk();
+
+        $this->assertStringStartsWith('Vous n’avez pas d’emprunt en cours pour « Les Brumes du Sud »', $r->json('reply'));
+        $this->assertStringContainsString('**حكايات من سوس** (' . today()->addDays(10)->toDateString() . ')', $r->json('reply'));
+        $this->assertStringContainsString('The user has NO current loan of "Les Brumes du Sud"', $this->dernierSysteme());
+    }
+
+    public function test_l_admin_qui_ajoute_un_nouveau_livre_n_est_pas_contredit(): void
+    {
+        $this->fakeGemini([[['text' => 'Dans quelle catégorie j’ajoute LangChain4j ?']]], ['intent' => 'admin_catalog', 'book_title' => 'LangChain4j']);
+        Sanctum::actingAs($this->admin());
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'zid liya ktab LangChain4j'])->assertOk()
+            ->assertJsonPath('reply', 'Dans quelle catégorie j’ajoute LangChain4j ?');
+        $this->assertNull(collect($r->json('actions'))->firstWhere('type', 'book_not_found'));
+        $this->assertStringNotContainsString('NOT IN THE CATALOGUE: there is NO book', $this->dernierSysteme());
+    }
+
+    public function test_une_recherche_sans_resultat_donne_les_titres_proches_au_modele(): void
+    {
+        Book::factory()->create(['titre' => 'Le Petit Prince', 'stock' => 1]);
+        $this->fakeGemini([self::appel('search_books', ['query' => 'Le Petit Prinse illustré']), [['text' => 'Rien trouvé.']]], ['intent' => 'search_books']);
+        Sanctum::actingAs($this->lecteur());
+        // La recherche ne trouve rien (min de similarité inatteignable), le hook ajoute les titres proches
+        config(['ai.min_similarity' => 2]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Le Petit Prinse illustré'])->assertOk();
+        $resultat = $this->dernierResultat();
+        if ($resultat['count'] === 0) {
+            $this->assertContains('Le Petit Prince', $resultat['closest_books']);
+            $this->assertStringContainsString('Nothing in the catalogue matches', $resultat['note']);
+        } else {
+            $this->assertSame('Le Petit Prince', $resultat['books'][0]['titre']);
+        }
+    }
+
+    public function test_le_lecteur_prolonge_son_pret_une_seule_fois(): void
+    {
+        $lecteur = $this->lecteur();
+        $book = Book::factory()->create(['titre' => 'Contes du Souss', 'stock' => 1]);
+        $loan = Loan::create(['book_id' => $book->id, 'user_id' => $lecteur->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(5)]);
+
+        $r = $this->preparerPuisConfirmer($lecteur, ['prepare_renew_loan', ['loan_id' => $loan->id], 'renew_loan']);
+
+        $this->assertSame(today()->addDays(12)->toDateString(), $loan->fresh()->date_retour_prevue->toDateString());
+        $this->assertSame(1, $loan->fresh()->prolongations);
+        $this->assertSame('renew_loan', collect($r->json('actions'))->firstWhere('type', 'action_done')['action']);
+        $this->assertSame(1, AiAction::where('action', 'renew_loan')->count());
+    }
+
+    public function test_un_pret_deja_prolonge_ne_se_prolonge_plus(): void
+    {
+        $lecteur = $this->lecteur();
+        $loan = Loan::create(['book_id' => Book::factory()->create()->id, 'user_id' => $lecteur->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(5), 'prolongations' => 1]);
+        $this->fakeGemini([self::appel('prepare_renew_loan', ['loan_id' => $loan->id]), [['text' => 'Non.']]], ['intent' => 'renew_loan']);
+        Sanctum::actingAs($lecteur);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'encore'])->assertOk();
+        $this->assertSame('not_possible', $this->dernierResultat()['status']);
+        $this->assertStringContainsString('déjà été prolongé', $this->dernierResultat()['reason']);
+    }
+
+    public function test_un_pret_en_retard_ou_d_un_autre_ne_se_prolonge_pas(): void
+    {
+        $lecteur = $this->lecteur();
+        $book = Book::factory()->create(['stock' => 1]);
+        $retard = Loan::create(['book_id' => $book->id, 'user_id' => $lecteur->id, 'date_pret' => today()->subDays(20), 'date_retour_prevue' => today()->subDay()]);
+        $autre = Loan::create(['book_id' => $book->id, 'user_id' => $this->lecteur()->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(5)]);
+        $this->fakeGemini([self::appel('prepare_renew_loan', ['loan_id' => $retard->id]), [['text' => 'Non.']], self::appel('prepare_renew_loan', ['loan_id' => $autre->id]), [['text' => 'Non.']]], ['intent' => 'renew_loan']);
+        Sanctum::actingAs($lecteur);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'prolonge'])->assertOk();
+        $this->assertStringContainsString('en retard', $this->dernierResultat()['reason']);
+        $this->postJson('/api/assistant/chat', ['message' => 'prolonge l’autre'])->assertOk();
+        $this->assertSame('This loan is not among the user\'s loans', $this->dernierResultat()['reason']);
+        $this->assertSame(0, $autre->fresh()->prolongations);
+    }
+
+    public function test_l_admin_enregistre_un_retour_dans_le_chat(): void
+    {
+        $book = Book::factory()->create(['stock' => 0, 'statut' => 'emprunte']);
+        $loan = Loan::create(['book_id' => $book->id, 'user_id' => $this->lecteur()->id, 'date_pret' => today()->subDays(3), 'date_retour_prevue' => today()->addDays(4)]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_mark_returned', ['loan_id' => $loan->id], 'admin_loans']);
+
+        $this->assertSame(today()->toDateString(), $loan->fresh()->date_retour_reelle->toDateString());
+        $this->assertSame(1, $book->fresh()->stock);
+        $this->assertSame('disponible', $book->fresh()->statut);
+    }
+
+    public function test_l_admin_modifie_un_livre_seuls_les_champs_donnes_changent(): void
+    {
+        $book = Book::factory()->create(['titre' => 'Ancien titre', 'max_borrow_days' => 14, 'langue' => 'fr', 'stock' => 2]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_update_book', ['book_id' => $book->id, 'titre' => 'Nouveau titre', 'max_borrow_days' => 21], 'admin_catalog']);
+
+        $book->refresh();
+        $this->assertSame(['Nouveau titre', 21, 'fr', 2], [$book->titre, $book->max_borrow_days, $book->langue, (int) $book->stock]);
+        $this->assertSame('nouveau-titre', $book->slug);
+        $this->assertSame(['titre', 'max_borrow_days'], AiAction::where('action', 'update_book')->first()->result['changed']);
+    }
+
+    public function test_une_modification_invalide_ou_vide_n_est_pas_preparee(): void
+    {
+        $book = Book::factory()->create(['max_borrow_days' => 14]);
+        $this->fakeGemini([
+            self::appel('prepare_update_book', ['book_id' => $book->id, 'max_borrow_days' => 999]), [['text' => 'Non.']],
+            self::appel('prepare_update_book', ['book_id' => $book->id, 'max_borrow_days' => 14]), [['text' => 'Non.']],
+        ], ['intent' => 'admin_catalog']);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson('/api/assistant/chat', ['message' => 'mets 999 jours'])->assertOk();
+        $this->assertSame('invalid', $this->dernierResultat()['status']);
+        $this->postJson('/api/assistant/chat', ['message' => 'mets 14 jours'])->assertOk();
+        $this->assertSame('not_possible', $this->dernierResultat()['status']);
+        $this->assertNull(AiConversation::first()->proposition);
+    }
+
+    public function test_l_admin_archive_puis_reactive_un_lecteur(): void
+    {
+        $lecteur = $this->lecteur();
+        $lecteur->createToken('test');
+        $admin = $this->admin();
+
+        $this->preparerPuisConfirmer($admin,
+            ['prepare_archive_reader', ['reader_id' => $lecteur->id], 'admin_readers'],
+            ['prepare_restore_reader', ['reader_id' => $lecteur->id], 'admin_readers']);
+        $this->assertSame('actif', $lecteur->fresh()->statut);
+        $this->assertSame(0, $lecteur->tokens()->count()); // l'archivage a coupé ses sessions
+        $this->assertSame(['archive_reader', 'restore_reader'], AiAction::orderBy('id')->pluck('action')->all());
+    }
+
+    public function test_l_assistant_n_archive_jamais_un_compte_admin(): void
+    {
+        $this->fakeGemini([self::appel('prepare_archive_reader', ['reader_id' => $this->admin()->id]), [['text' => 'Non.']]], ['intent' => 'admin_readers']);
+        Sanctum::actingAs($this->admin());
+        $this->postJson('/api/assistant/chat', ['message' => 'archive l’autre admin'])->assertOk();
+        $this->assertSame('not_possible', $this->dernierResultat()['status']);
+    }
+
+    public function test_la_fiche_lecteur_ne_donne_aucune_coordonnee(): void
+    {
+        $lecteur = $this->lecteur();
+        $book = Book::factory()->create(['titre' => 'Contes du Souss']);
+        $loan = Loan::create(['book_id' => $book->id, 'user_id' => $lecteur->id, 'date_pret' => today()->subDays(20), 'date_retour_prevue' => today()->subDays(2)]);
+        $this->fakeGemini([self::appel('reader_details', ['reader_id' => $lecteur->id]), [['text' => 'Voici.']]], ['intent' => 'admin_readers']);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson('/api/assistant/chat', ['message' => 'fiche de Lecteur'])->assertOk();
+        $fiche = $this->dernierResultat();
+        $this->assertSame([['loan_id' => $loan->id, 'book' => 'Contes du Souss', 'due_on' => today()->subDays(2)->toDateString(), 'picked_up' => true, 'days_late' => 2]], $fiche['current_loans']);
+        $this->assertStringNotContainsString($lecteur->email, json_encode($fiche));
+        $this->assertArrayNotHasKey('telephone', $fiche);
+    }
+
+    public function test_les_recommandations_ecartent_les_livres_deja_lus(): void
+    {
+        $lecteur = $this->lecteur();
+        $categorie = \App\Models\Category::factory()->create();
+        $lu = Book::factory()->create(['titre' => 'Déjà lu', 'categorie_id' => $categorie->id, 'nb_emprunts' => 50]);
+        $proche = Book::factory()->create(['titre' => 'Même catégorie', 'categorie_id' => $categorie->id, 'nb_emprunts' => 1, 'stock' => 1]);
+        Loan::create(['book_id' => $lu->id, 'user_id' => $lecteur->id, 'date_pret' => today()->subDays(30), 'date_retour_prevue' => today()->subDays(16), 'date_retour_reelle' => today()->subDays(17)]);
+        $this->fakeGemini([self::appel('recommend_books'), [['text' => 'Je vous conseille Même catégorie.']]], ['intent' => 'recommend_books']);
+        Sanctum::actingAs($lecteur);
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'chno n9ra?'])->assertOk();
+        $titres = collect($this->dernierResultat()['books'])->pluck('titre');
+        $this->assertNotContains('Déjà lu', $titres);
+        $this->assertSame('Même catégorie', $titres->first());
+        $this->assertContains($proche->id, collect($r->json('books'))->pluck('id')->all());
+    }
+
+    public function test_recherche_de_titre_arabe_et_francais(): void
+    {
+        $r = \App\Services\Ai\RechercheTitre::class;
+        $n = fn($t) => $r::normaliser($t);
+        $this->assertSame(1.0, $r::score($n('ذَاكِرَةُ الجَسَد'), $n('ذاكره الجسد')));
+        $this->assertSame(1.0, $r::score($n('Les Misérables'), $n('les miserables')));
+        $this->assertGreaterThanOrEqual($r::MEME_LIVRE, $r::score($n('LangChain4j'), $n('LangChain4j in Action')));
+        $this->assertLessThan($r::MEME_LIVRE, $r::score($n('تاريخ المغرب'), $n('تاريخ الأندلس')));
+        $this->assertLessThan(0.4, $r::score($n('LangChain4j'), $n('Spring AI')));
+    }
+
     public function test_un_fournisseur_sans_cle_est_ignore(): void
     {
         config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);
@@ -993,8 +1275,9 @@ class AiAssistantTest extends TestCase
 
     public function test_l_admin_cree_une_categorie_bilingue_puis_un_livre_dedans(): void
     {
-        // La catégorie créée au 1er tour aura l'id suivant
-        $id = (int) DB::table('categories')->max('id') + 1;
+        // La catégorie créée au 1er tour aura l'id suivant de la séquence (Postgres ne la remet pas à zéro
+        // quand un test précédent est annulé : max(id) + 1 ne suffit pas)
+        $id = (int) DB::selectOne('select last_value + (case when is_called then 1 else 0 end) as n from ' . DB::selectOne("select pg_get_serial_sequence('categories', 'id') as nom")->nom)->n;
         $this->preparerPuisConfirmer($this->admin(),
             ['prepare_create_category', ['nom_fr' => 'Poésie', 'nom_ar' => 'شعر'], 'admin_catalog'],
             ['prepare_create_book', ['titre' => 'ديوان الأطلس', 'langue' => 'ar', 'stock' => 3, 'categorie_id' => $id], 'admin_catalog'],
@@ -1131,10 +1414,10 @@ class AiAssistantTest extends TestCase
 
     public function test_un_oui_avec_un_changement_n_execute_pas(): void
     {
-        $this->assertFalse(\App\Services\Ai\LibraryAgent::estUnOui('ah walakin 5'));
-        $this->assertFalse(\App\Services\Ai\LibraryAgent::estUnOui('oui mais 7 jours'));
-        $this->assertTrue(\App\Services\Ai\LibraryAgent::estUnOui('واخا'));
-        $this->assertTrue(\App\Services\Ai\LibraryAgent::estUnOui('Oui !'));
+        $this->assertFalse(\App\Services\Ai\Orchestrateur::estUnOui('ah walakin 5'));
+        $this->assertFalse(\App\Services\Ai\Orchestrateur::estUnOui('oui mais 7 jours'));
+        $this->assertTrue(\App\Services\Ai\Orchestrateur::estUnOui('واخا'));
+        $this->assertTrue(\App\Services\Ai\Orchestrateur::estUnOui('Oui !'));
     }
 
     public function test_oui_sans_rien_en_attente_le_dit_au_lieu_de_mentir(): void

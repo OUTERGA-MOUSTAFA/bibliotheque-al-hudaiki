@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
-import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert, Wrench } from 'lucide-react';
+import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert, Wrench, SearchX } from 'lucide-react';
 import { useRouter } from '@/navigation';
 import type { AssistantAction, AssistantBook, ChatMessage } from '@/lib/assistant';
 import SimpleMarkdown from './SimpleMarkdown';
@@ -125,6 +125,32 @@ function ActionCard({ action, onNavigate, onAsk }: { action: AssistantAction; on
         <p className="text-stone-800 truncate">{action.titre} · {t('days_count', { count: action.borrow_days })}</p>
         {jour && <p className="flex items-center gap-1 text-xs text-stone-700"><CalendarDays size={12} /> {t('pickup_on', { date: jour })}</p>}
         <p className="flex items-center gap-1 text-xs text-stone-500"><Hourglass size={12} /> {t('needs_admin')}</p>
+      </div>
+    );
+  }
+
+  // Vérifié en base par le serveur : ce livre n'est pas dans le catalogue. Un clic sur un titre proche le demande.
+  if (action.type === 'book_not_found') {
+    return (
+      <div className="w-full rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm space-y-2">
+        <p className="flex items-start gap-1.5 font-semibold text-amber-800">
+          <SearchX size={16} className="shrink-0 mt-0.5" />
+          <span>{t('not_found', { title: action.query })}</span>
+        </p>
+        {action.suggestions.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {action.suggestions.map((titre) => (
+              <button
+                key={titre}
+                type="button"
+                onClick={() => onAsk(t('ask_about', { title: titre }))}
+                className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-xs text-stone-800 hover:bg-amber-100"
+              >
+                {titre}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

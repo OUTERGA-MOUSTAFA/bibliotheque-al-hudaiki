@@ -768,8 +768,15 @@
       "reject_request": "تم رفض الطلب",
       "cancel_request": "تم إلغاء الطلب",
       "mark_picked_up": "تم تسجيل الاستلام",
-      "set_cover": "تم تحديث الغلاف"
+      "set_cover": "تم تحديث الغلاف",
+      "renew_loan": "تم تمديد الإعارة",
+      "update_book": "تم تعديل الكتاب",
+      "mark_returned": "تم تسجيل الإرجاع",
+      "archive_reader": "تمت أرشفة الحساب",
+      "restore_reader": "تم تفعيل الحساب"
     },
+    "not_found": "«{title}» غير موجود في الفهرس",
+    "ask_about": "حدثني عن «{title}»",
     "covers_for": "أغلفة وجدتها لـ «{title}»",
     "pick_cover": "اخترت الغلاف رقم {n}",
     "covers_hint": "اضغط على غلاف أو اكتب رقمه. لا يتغير شيء قبل تأكيدك."

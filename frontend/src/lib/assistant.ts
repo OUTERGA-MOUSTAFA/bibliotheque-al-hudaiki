@@ -22,6 +22,8 @@ export type AssistantAction =
   // Résultat RÉEL d'une action exécutée par le serveur après le « oui » (seule preuve qu'elle est faite)
   | { type: 'action_done'; action: string; label: string }
   | { type: 'action_not_done'; reason: string | null }
+  // Le livre nommé n'existe pas (vérifié en base par le serveur) : titres proches à proposer
+  | { type: 'book_not_found'; query: string; suggestions: string[] }
   // Couvertures trouvées par l'agent (Google Books, Open Library) : l'admin en choisit une par son numéro
   | { type: 'cover_choices'; book_id: number; titre: string; images: { n: number; url: string; source: string; label: string }[] }
   // Admin seulement : pourquoi un fournisseur d'IA a échoué pendant cette réponse (quota, requête refusée…)

@@ -56,6 +56,33 @@ class CatalogueService
         return $donnees;
     }
 
+    // Modification d'un livre par l'assistant : mêmes règles que la page « Livres » (champs facultatifs)
+    public function validerModification(array $donnees): array
+    {
+        $regles = collect(self::reglesLivre())
+            ->map(fn($r) => 'sometimes|' . str_replace('required|', '', $r))
+            ->all();
+        $regles['titre'] = 'sometimes|required|string|max:255';
+        $regles['langue'] = 'sometimes|in:' . implode(',', self::LANGUES);
+
+        return Validator::make($donnees, $regles)->validate();
+    }
+
+    // Applique une modification validée : nouveau slug si le titre change, le statut suit le stock
+    // (un livre archivé reste archivé)
+    public function modifierLivre(Book $book, array $donnees): Book
+    {
+        if (isset($donnees['titre']) && $donnees['titre'] !== $book->titre) {
+            $donnees['slug'] = self::slugLivre($donnees['titre'], $book->id);
+        }
+        if (isset($donnees['stock']) && $book->statut !== 'archive') {
+            $donnees['statut'] = $donnees['stock'] > 0 ? 'disponible' : 'emprunte';
+        }
+        $book->update($donnees);
+
+        return $book->fresh();
+    }
+
     public function creerLivre(array $donnees, ?string $image = null): Book
     {
         $donnees['slug'] = self::slugLivre($donnees['titre']);

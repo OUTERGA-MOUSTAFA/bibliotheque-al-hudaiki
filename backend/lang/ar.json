@@ -95,5 +95,13 @@
     "Livre non retiré à temps.": "لم يُستلم الكتاب في الوقت المحدد.",
     "Nombre d'exemplaires invalide (1 à :max).": "عدد النسخ غير صالح (من 1 إلى :max).",
     "Ce livre est déjà archivé.": "هذا الكتاب مؤرشف من قبل.",
-    "Adresse d'image non autorisée.": "عنوان الصورة غير مسموح به."
+    "Adresse d'image non autorisée.": "عنوان الصورة غير مسموح به.",
+    "Ce prêt n'est pas le vôtre.": "هذه الإعارة ليست لك.",
+    "Le livre n'a pas encore été retiré : il ne peut pas être prolongé.": "لم يتم استلام الكتاب بعد: لا يمكن تمديد إعارته.",
+    "Ce prêt est en retard : merci de rendre le livre.": "هذه الإعارة متأخرة: يرجى إرجاع الكتاب.",
+    "Ce prêt a déjà été prolongé :max fois.": "تم تمديد هذه الإعارة :max مرة من قبل.",
+    "Un autre lecteur attend ce livre : il ne peut pas être prolongé.": "قارئ آخر ينتظر هذا الكتاب: لا يمكن تمديد الإعارة.",
+    "Un compte administrateur ne peut pas être archivé ici.": "لا يمكن أرشفة حساب مشرف من هنا.",
+    "Ce compte est déjà archivé.": "هذا الحساب مؤرشف من قبل.",
+    "Ce compte est déjà actif.": "هذا الحساب مفعل من قبل."
 }

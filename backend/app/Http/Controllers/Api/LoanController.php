@@ -96,16 +96,10 @@ class LoanController extends Controller
     // Admin : enregistrer le retour d'un livre
     public function returnBook(Loan $loan)
     {
-        if ($loan->date_retour_reelle) {
-            abort(422, __("Ce livre a déjà été rendu."));
-        }
+        // Même règle que l'assistant de l'admin (LoanService)
+        $loan = $this->loans->rendre($loan);
 
-        return DB::transaction(function () use ($loan) {
-            $loan->update(['date_retour_reelle' => today()]);
-            $this->rendreAuStock($loan);
-
-            return response()->json(['message' => __('Livre retourné'), 'loan' => $loan->fresh('book')]);
-        });
+        return response()->json(['message' => __('Livre retourné'), 'loan' => $loan->fresh('book')]);
     }
 
     // Admin : supprimer un prêt (erreur de saisie). Rend le stock si le livre n'était pas rendu.

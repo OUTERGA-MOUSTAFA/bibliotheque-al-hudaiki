@@ -11,6 +11,10 @@ return [
     // Livre non retiré N jours après la date prévue : la demande ou le prêt est annulé, l'exemplaire revient au stock
     'pickup_grace_days' => (int) env('LIBRARY_PICKUP_GRACE_DAYS', 2),
 
+    // Prolongation d'un prêt par le lecteur : N jours de plus, au plus X fois par prêt
+    'renew_days' => (int) env('LIBRARY_RENEW_DAYS', 7),
+    'max_renewals' => (int) env('LIBRARY_MAX_RENEWALS', 1),
+
     // Jours de fermeture (anglais, séparés par des virgules), ex. « sunday » ou « friday,sunday »
     'closed_days' => array_values(array_filter(array_map(
         fn ($j) => strtolower(trim($j)),

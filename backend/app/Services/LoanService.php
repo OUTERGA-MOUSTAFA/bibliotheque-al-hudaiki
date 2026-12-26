@@ -180,6 +180,69 @@ class LoanService
         }
     }
 
+    // Retour d'un livre (page des prêts ET assistant de l'admin) : l'exemplaire revient au stock
+    public function rendre(Loan $loan): Loan
+    {
+        return DB::transaction(function () use ($loan) {
+            $loan = Loan::lockForUpdate()->findOrFail($loan->id);
+            if ($loan->date_retour_reelle) {
+                abort(422, __('Ce livre a déjà été rendu.'));
+            }
+            $loan->update(['date_retour_reelle' => today()]);
+
+            $book = Book::withTrashed()->lockForUpdate()->find($loan->book_id);
+            if ($book) {
+                $book->increment('stock');
+                // Un livre archivé reste archivé même après le retour
+                if ($book->statut === 'emprunte') {
+                    $book->update(['statut' => 'disponible']);
+                }
+            }
+
+            return $loan;
+        });
+    }
+
+    // Pourquoi ce prêt ne peut pas être prolongé (null = possible). Même règle pour l'assistant et le serveur.
+    public function raisonProlongation(Loan $loan, User $user): ?string
+    {
+        $max = (int) config('library.max_renewals', 1);
+
+        return match (true) {
+            $loan->user_id !== $user->id => __('Ce prêt n\'est pas le vôtre.'),
+            (bool) $loan->date_retour_reelle => __('Ce livre a déjà été rendu.'),
+            ! $loan->retire_at => __('Le livre n\'a pas encore été retiré : il ne peut pas être prolongé.'),
+            $loan->date_retour_prevue->lt(today()) => __('Ce prêt est en retard : merci de rendre le livre.'),
+            $loan->prolongations >= $max => __('Ce prêt a déjà été prolongé :max fois.', ['max' => $max]),
+            // Un autre lecteur attend ce livre et il n'en reste aucun exemplaire
+            (int) Book::withTrashed()->whereKey($loan->book_id)->value('stock') < 1
+                && LoanRequest::enAttente()->where('book_id', $loan->book_id)->where('user_id', '!=', $user->id)->exists()
+                => __('Un autre lecteur attend ce livre : il ne peut pas être prolongé.'),
+            default => null,
+        };
+    }
+
+    public function nouvelleDateProlongee(Loan $loan): Carbon
+    {
+        return $loan->date_retour_prevue->copy()->addDays((int) config('library.renew_days', 7));
+    }
+
+    public function prolonger(Loan $loan, User $user): Loan
+    {
+        return DB::transaction(function () use ($loan, $user) {
+            $loan = Loan::lockForUpdate()->findOrFail($loan->id);
+            if ($raison = $this->raisonProlongation($loan, $user)) {
+                abort(422, $raison);
+            }
+            $loan->update([
+                'date_retour_prevue' => $this->nouvelleDateProlongee($loan),
+                'prolongations' => $loan->prolongations + 1,
+            ]);
+
+            return $loan;
+        });
+    }
+
     // L'admin constate que le lecteur est venu chercher le livre. Venu plus tôt que prévu :
     // le prêt commence aujourd'hui (même durée), le lecteur ne perd aucun jour.
     public function marquerRetire(Loan $loan): Loan
