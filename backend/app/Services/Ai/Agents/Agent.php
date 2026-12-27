@@ -23,6 +23,16 @@ abstract class Agent
     abstract protected function parIntention(): array;
 
     /**
+     * Lectures que le SERVEUR fait avant le modèle pour ces intentions (le modèle n'a plus qu'à formuler) :
+     * moins d'allers-retours, moins de quota, et des chiffres qui viennent toujours de la base.
+     * @return array<string, list<array{0: string, 1: array}>> intention => [[outil, arguments], ...]
+     */
+    public function prechargements(): array
+    {
+        return [];
+    }
+
+    /**
      * Outils donnés au modèle pour cette intention ; null = tous les outils du rôle.
      * @return ?list<string>
      */

@@ -42,6 +42,15 @@ class AgentAdmin extends Agent
         ];
     }
 
+    public function prechargements(): array
+    {
+        return [
+            'admin_requests' => [['list_pending_requests', []]],
+            'admin_stats' => [['library_stats', []]],
+            'admin_loans' => [['list_pickups', []], ['list_loans', ['late_only' => false]]],
+        ];
+    }
+
     public function role(): string
     {
         return <<<'ROLE'

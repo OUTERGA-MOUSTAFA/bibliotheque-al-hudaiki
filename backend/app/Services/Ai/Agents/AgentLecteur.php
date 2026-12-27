@@ -39,6 +39,16 @@ class AgentLecteur extends Agent
         ];
     }
 
+    public function prechargements(): array
+    {
+        return [
+            'my_account' => [['my_loans', []], ['my_requests', []]],
+            'renew_loan' => [['my_loans', []]],
+            'return_book' => [['my_loans', []]],
+            'recommend_books' => [['recommend_books', []]],
+        ];
+    }
+
     public function role(): string
     {
         return <<<'ROLE'

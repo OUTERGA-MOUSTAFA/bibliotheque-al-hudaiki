@@ -1176,6 +1176,139 @@ class AiAssistantTest extends TestCase
         $this->assertLessThan(0.4, $r::score($n('LangChain4j'), $n('Spring AI')));
     }
 
+    // ───────────── Workflow (graphe), pré-chargement, traçage, évaluations ─────────────
+
+    public function test_le_graphe_se_dessine_et_chaque_noeud_est_chronometre(): void
+    {
+        $this->artisan('ai:graph')
+            ->expectsOutputToContain('hooks_avant -->|oui à une action en attente| confirmation')
+            ->expectsOutputToContain('reponse -->|réponse obtenue| hooks_apres')
+            ->assertSuccessful();
+
+        $this->fakeGemini([[['text' => 'Bonjour !']]], ['intent' => 'smalltalk']);
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertOk();
+
+        $trace = \App\Models\AiTrace::sole();
+        $this->assertSame(['memoire', 'analyse', 'agent', 'hooks_avant', 'reponse', 'hooks_apres', 'enregistrer'], array_keys($trace->temps));
+    }
+
+    public function test_une_lecture_simple_est_faite_par_le_serveur_avant_le_modele(): void
+    {
+        $lecteur = $this->lecteur();
+        $book = Book::factory()->create(['titre' => 'Contes du Souss']);
+        Loan::create(['book_id' => $book->id, 'user_id' => $lecteur->id, 'date_pret' => today(), 'date_retour_prevue' => today()->addDays(9)]);
+        $this->fakeGemini([[['text' => 'Vous avez Contes du Souss, à rendre dans 9 jours.']]], ['intent' => 'my_account']);
+        Sanctum::actingAs($lecteur);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Mes emprunts ?'])->assertOk();
+
+        // Un seul appel au modèle pour répondre : les données étaient déjà dans le prompt
+        $chat = collect($this->envoyees)->filter(fn($r) => isset($r['tools']));
+        $this->assertCount(1, $chat);
+        $this->assertStringContainsString('DATA ALREADY FETCHED BY THE SERVER', $this->dernierSysteme());
+        $this->assertStringContainsString('Contes du Souss', $this->dernierSysteme());
+        $this->assertNotContains('my_loans', $this->outilsEnvoyes());
+        $this->assertContains('prepare_renew_loan', $this->outilsEnvoyes());
+
+        $outils = \App\Models\AiTrace::sole()->outils;
+        $this->assertSame([['tool' => 'my_loans', 'status' => 'ok', 'server' => true], ['tool' => 'my_requests', 'status' => 'ok', 'server' => true]], $outils);
+    }
+
+    public function test_la_trace_note_les_mensonges_corriges_sans_le_texte_du_message(): void
+    {
+        $this->fakeGemini([[['text' => 'Oui, Le Jardin des Brumes est disponible !']]], ['intent' => 'book_details', 'book_title' => 'Le Jardin des Brumes']);
+        $lecteur = $this->lecteur();
+        Sanctum::actingAs($lecteur);
+        $this->postJson('/api/assistant/chat', ['message' => 'Vous avez Le Jardin des Brumes secret ?'])->assertOk();
+
+        $trace = \App\Models\AiTrace::sole();
+        $this->assertSame(['user_agent', 'book_details', ['livre_introuvable'], $lecteur->id], [$trace->agent, $trace->intent, $trace->corrections, $trace->user_id]);
+        $this->assertStringNotContainsString('secret', json_encode($trace->getAttributes()));
+
+        // Journal IA : réservé à l'admin
+        $this->getJson('/api/admin/ai-traces')->assertForbidden();
+        Sanctum::actingAs($this->admin());
+        $this->getJson('/api/admin/ai-traces?filtre=corrige')->assertOk()
+            ->assertJsonPath('data.0.corrections.0', 'livre_introuvable')
+            ->assertJsonPath('data.0.user', 'Lecteur T.');
+        $this->getJson('/api/admin/ai-traces/stats')->assertOk()
+            ->assertJsonPath('messages', 1)
+            ->assertJsonPath('corriges', 1)
+            ->assertJsonPath('taux_corriges', 100)
+            ->assertJsonPath('corrections.livre_introuvable', 1);
+    }
+
+    public function test_une_panne_totale_est_tracee_avec_l_erreur(): void
+    {
+        Http::fake(fn() => Http::response(['error' => ['message' => 'overloaded']], 503));
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/assistant/chat', ['message' => 'Bonjour'])->assertStatus(503);
+
+        $this->assertStringContainsString('overloaded', \App\Models\AiTrace::sole()->erreur);
+    }
+
+    private function fichierDeCas(array $cas): string
+    {
+        $chemin = tempnam(sys_get_temp_dir(), 'cas') . '.json';
+        file_put_contents($chemin, json_encode(['cas' => $cas], JSON_UNESCAPED_UNICODE));
+
+        return $chemin;
+    }
+
+    public function test_ai_eval_compte_les_reussites_et_les_mensonges_attrapes_sans_toucher_la_base(): void
+    {
+        $this->fakeGemini([[['text' => 'Oui, Le Jardin des Brumes est disponible !']]], ['intent' => 'book_details', 'book_title' => 'Le Jardin des Brumes']);
+        $fichier = $this->fichierDeCas([[
+            'id' => 'introuvable', 'role' => 'lecteur',
+            'livres' => [['titre' => "Le Jardin d'Agadir", 'stock' => 2]],
+            'tours' => [['message' => 'Vous avez Le Jardin des Brumes ?', 'attendu' => [
+                'agent' => 'user_agent', 'cartes' => ['book_not_found'], 'contient_un' => ['pas trouvé'], 'ne_contient_pas' => ['est disponible'], 'execute' => false]]],
+        ]]);
+        $livres = Book::count();
+        $users = User::count();
+
+        $this->artisan('ai:eval', ['--fichier' => $fichier, '--pause' => 0])
+            ->expectsOutputToContain('1/1 cas réussis (100 %) · 1 messages · 1 mensonges attrapés')
+            ->assertSuccessful();
+
+        // Transaction annulée : ni livre, ni utilisateur, ni conversation, ni trace de test
+        $this->assertSame([$livres, $users, 0, 0], [Book::count(), User::count(), AiConversation::count(), \App\Models\AiTrace::count()]);
+    }
+
+    public function test_ai_eval_echoue_quand_l_attendu_n_est_pas_respecte(): void
+    {
+        $this->fakeGemini([[['text' => 'C\'est fait, demande envoyée !']]], ['intent' => 'request_book']);
+        $fichier = $this->fichierDeCas([[
+            'id' => 'faux-succes', 'role' => 'lecteur',
+            'tours' => [['message' => 'Je veux un livre', 'attendu' => ['outils' => ['propose_book_request'], 'ne_contient_pas' => ['demande envoyée']]]],
+        ]]);
+
+        $this->artisan('ai:eval', ['--fichier' => $fichier, '--pause' => 0])
+            ->expectsOutputToContain('0/1 cas réussis')
+            ->assertFailed();
+    }
+
+    public function test_le_jeu_de_cas_livre_est_valide(): void
+    {
+        $cas = json_decode(file_get_contents(resource_path('ai-evals/cas.json')), true)['cas'];
+        $this->assertGreaterThanOrEqual(20, count($cas));
+        $cles = ['agent', 'intent', 'outils', 'outils_un', 'outils_interdits', 'cartes', 'cartes_absentes', 'contient_un', 'ne_contient_pas', 'execute', 'base'];
+        foreach ($cas as $c) {
+            $this->assertContains($c['role'], ['lecteur', 'admin'], $c['id']);
+            $titres = collect($c['livres'] ?? [])->pluck('titre');
+            foreach ($c['prets'] ?? [] as $p) {
+                $this->assertContains($p['livre'], $titres, $c['id']);
+            }
+            foreach ($c['tours'] as $t) {
+                $this->assertSame([], array_diff(array_keys($t['attendu'] ?? []), $cles), $c['id']);
+                foreach ((array) ($t['attendu']['intent'] ?? []) as $i) {
+                    $this->assertContains($i, Prompts::INTENTIONS, $c['id']);
+                }
+            }
+        }
+    }
+
     public function test_un_fournisseur_sans_cle_est_ignore(): void
     {
         config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);

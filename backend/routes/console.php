@@ -29,8 +29,8 @@ Schedule::command('model:prune', ['--model' => [App\Models\ContactRequest::class
     ->timezone('Africa/Casablanca')
     ->onOneServer();
 
-// Assistant IA : supprime les conversations inactives depuis 90 jours
-Schedule::command('model:prune', ['--model' => [App\Models\AiConversation::class]])
+// Assistant IA : supprime les conversations inactives et les traces du journal de plus de 90 jours
+Schedule::command('model:prune', ['--model' => [App\Models\AiConversation::class, App\Models\AiTrace::class]])
     ->dailyAt('04:30')
     ->timezone('Africa/Casablanca')
     ->onOneServer();

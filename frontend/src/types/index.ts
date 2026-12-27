@@ -55,6 +55,38 @@ export interface Sponsor {
   ordre: number;
 }
 
+// Journal de l'assistant IA (admin) : une trace par message, sans le texte du message
+export interface AiTrace {
+  id: number;
+  created_at: string;
+  user: string | null;
+  agent: 'user_agent' | 'admin_agent';
+  intent: string | null;
+  langue: string | null;
+  outils: { tool: string; status: string; server: boolean }[];
+  corrections: string[];
+  echecs: string[];
+  secours: boolean;
+  action_executee: boolean;
+  erreur: string | null;
+  temps: Record<string, number>;
+  ms: number;
+}
+export interface AiTraceStats {
+  jours: number;
+  messages: number;
+  par_agent: Partial<Record<'user_agent' | 'admin_agent', number>>;
+  ms_moyen: number;
+  ms_p95: number;
+  corriges: number;
+  taux_corriges: number;
+  taux_secours: number;
+  erreurs: number;
+  actions: number;
+  corrections: Record<string, number>;
+  intentions: Record<string, number>;
+  outils: Record<string, number>;
+}
 export interface PaginatedResponse<T> {
   data: T[];
   current_page: number;

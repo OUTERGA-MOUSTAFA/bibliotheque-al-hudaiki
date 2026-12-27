@@ -28,13 +28,13 @@ class VerifierLivre extends Hook
     private static function ajoutDeLivre(Tour $tour): bool
     {
         return $tour->admin() && (($tour->analyse['new_book'] ?? false) === true
-            || ($tour->analyse['intent'] === 'admin_catalog' && preg_match(self::AJOUT, (string) ($tour->analyse['message'] ?? ''))));
+            || ($tour->intention() === 'admin_catalog' && preg_match(self::AJOUT, $tour->message)));
     }
 
     public function avant(Tour $tour): void
     {
         $titre = $tour->analyse['book_title'] ?? null;
-        if (! is_string($titre) || trim($titre) === '' || in_array($tour->analyse['intent'], self::SANS_VERIFICATION, true) || self::ajoutDeLivre($tour)) {
+        if (! is_string($titre) || trim($titre) === '' || in_array($tour->intention(), self::SANS_VERIFICATION, true) || self::ajoutDeLivre($tour)) {
             return;
         }
         $titre = trim($titre);
@@ -87,6 +87,7 @@ class VerifierLivre extends Hook
         $ajoutPrepare = collect($tour->resultats)->contains(fn($r) => $r['tool'] === 'prepare_create_book');
         if ($tour->introuvable && ! $ajoutPrepare && ! self::ditIntrouvable($texte)) {
             Log::warning('Assistant IA : livre introuvable non signalé par le modèle, réponse corrigée', ['titre' => $tour->introuvable['titre']]);
+            $tour->corrections[] = 'livre_introuvable';
 
             return self::reponseIntrouvable($tour->langue(), $tour->introuvable['titre'], $tour->introuvable['proches']);
         }
@@ -94,6 +95,7 @@ class VerifierLivre extends Hook
         // Livre trouvé mais sans exemplaire : le modèle ne doit pas dire qu'il est disponible
         if ($tour->livre && $tour->livre->stock < 1 && ! $tour->admin() && self::ditDisponible($texte)) {
             Log::warning('Assistant IA : livre sans stock annoncé disponible, réponse corrigée', ['book_id' => $tour->livre->id]);
+            $tour->corrections[] = 'stock_zero';
 
             return $texte . "\n\n" . ($tour->langue() === 'ar'
                 ? "⚠️ تصحيح: **{$tour->livre->titre}** غير متوفر حالياً (0 نسخة)."

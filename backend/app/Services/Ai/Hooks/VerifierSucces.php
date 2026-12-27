@@ -14,10 +14,11 @@ class VerifierSucces extends Hook
 
     public function apres(Tour $tour, string $texte): string
     {
-        if ($tour->outils->aExecute() || ! in_array($tour->analyse['intent'], self::AVEC_ACTIONS, true) || ! self::annonceUnSucces($texte)) {
+        if ($tour->outils->aExecute() || ! in_array($tour->intention(), self::AVEC_ACTIONS, true) || ! self::annonceUnSucces($texte)) {
             return $texte;
         }
-        Log::warning('Assistant IA : succès annoncé sans action exécutée', ['intent' => $tour->analyse['intent']]);
+        Log::warning('Assistant IA : succès annoncé sans action exécutée', ['intent' => $tour->intention()]);
+        $tour->corrections[] = 'succes_sans_action';
 
         return $texte . "\n\n" . ($tour->langue() === 'ar'
             ? '⚠️ تنبيه: لم يُنفَّذ أي إجراء في هذه الرسالة. لا شيء تغيّر قبل أن تؤكد ويظهر «✅ تم».'

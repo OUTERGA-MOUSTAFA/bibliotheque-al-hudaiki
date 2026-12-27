@@ -20,7 +20,7 @@ class VerifierEmprunt extends Hook
             return;
         }
         $titre = trim($titre);
-        $intention = $tour->analyse['intent'];
+        $intention = $tour->intention();
 
         if (! $tour->admin() && in_array($intention, self::INTENTIONS_LECTEUR, true)) {
             $prets = $tour->user->loans()->whereNull('date_retour_reelle')->with('book:id,titre')->get();
@@ -58,6 +58,7 @@ class VerifierEmprunt extends Hook
             return $texte;
         }
         Log::warning('Assistant IA : emprunt inexistant non signalé par le modèle, réponse corrigée', ['titre' => $tour->sansEmprunt['titre']]);
+        $tour->corrections[] = 'emprunt_inexistant';
 
         return self::reponse($tour->langue(), $tour->sansEmprunt['titre'], $tour->sansEmprunt['prets'], $tour->admin());
     }

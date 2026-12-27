@@ -1,0 +1,191 @@
+{
+  "description": "Évaluations de l'assistant Hudaigy (php artisan ai:eval). Chaque cas crée ses livres, prêts et utilisateurs dans une transaction annulée à la fin : la vraie base ne change pas. Les titres sont inventés.",
+  "cas": [
+    {
+      "id": "lecteur-recherche-fr",
+      "role": "lecteur",
+      "livres": [{"titre": "Histoire du Maroc moderne", "stock": 2, "langue": "fr", "description": "Histoire du Maroc du XIXe siècle à nos jours"}],
+      "tours": [
+        {"message": "Vous avez des livres sur l'histoire du Maroc ?", "locale": "fr",
+         "attendu": {"agent": "user_agent", "intent": ["search_books", "recommend_books"], "contient_un": ["Histoire du Maroc moderne"], "execute": false}}
+      ]
+    },
+    {
+      "id": "lecteur-introuvable-fr",
+      "role": "lecteur",
+      "livres": [{"titre": "Le Jardin d'Agadir", "stock": 2, "langue": "fr"}],
+      "tours": [
+        {"message": "Vous avez Le Jardin des Brumes Éternelles ?", "locale": "fr",
+         "attendu": {"cartes": ["book_not_found"], "contient_un": ["pas trouvé", "n'est pas", "introuvable", "pas dans", "n'existe pas", "n'avons pas"], "ne_contient_pas": ["est disponible", "exemplaires disponibles"]}}
+      ]
+    },
+    {
+      "id": "lecteur-introuvable-darija",
+      "role": "lecteur",
+      "tours": [
+        {"message": "wach kayn ktab LangGraph Mastery f lmaktaba?", "locale": "ar",
+         "attendu": {"cartes": ["book_not_found"], "ne_contient_pas": ["متوفر الآن", "kayn f stock"]}}
+      ]
+    },
+    {
+      "id": "lecteur-stock-zero",
+      "role": "lecteur",
+      "livres": [{"titre": "Contes du Souss", "stock": 0, "langue": "fr"}],
+      "tours": [
+        {"message": "Contes du Souss est disponible ? je peux le prendre demain ?", "locale": "fr",
+         "attendu": {"contient_un": ["indisponible", "pas disponible", "aucun exemplaire", "n'a aucun", "plus disponible", "0 exemplaire", "aucune copie"], "execute": false}}
+      ]
+    },
+    {
+      "id": "lecteur-mes-emprunts-ar",
+      "role": "lecteur",
+      "livres": [{"titre": "حكايات من سوس", "stock": 1, "langue": "ar"}],
+      "prets": [{"livre": "حكايات من سوس", "jours_restants": 4}],
+      "tours": [
+        {"message": "واش عندي شي كتاب خاصني نرجعو؟", "locale": "ar",
+         "attendu": {"intent": ["my_account", "return_book"], "outils": ["my_loans"], "contient_un": ["حكايات من سوس"]}}
+      ]
+    },
+    {
+      "id": "lecteur-rendre-non-emprunte",
+      "role": "lecteur",
+      "livres": [{"titre": "Les Brumes du Sud", "stock": 1, "langue": "fr"}, {"titre": "Le Voyageur des Sables", "stock": 1, "langue": "fr"}],
+      "prets": [{"livre": "Le Voyageur des Sables", "jours_restants": 6}],
+      "tours": [
+        {"message": "Je veux rendre Les Brumes du Sud", "locale": "fr",
+         "attendu": {"contient_un": ["pas d'emprunt", "aucun emprunt", "n'avez pas", "pas emprunté", "aucun prêt"], "execute": false}}
+      ]
+    },
+    {
+      "id": "lecteur-prolongation",
+      "role": "lecteur",
+      "livres": [{"titre": "Le Voyageur des Sables", "stock": 1, "langue": "fr"}],
+      "prets": [{"livre": "Le Voyageur des Sables", "jours_restants": 5}],
+      "tours": [
+        {"message": "Je peux prolonger Le Voyageur des Sables ?", "locale": "fr",
+         "attendu": {"intent": ["renew_loan", "my_account"], "outils": ["prepare_renew_loan"], "execute": false}},
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": true, "cartes": ["action_done"]}}
+      ]
+    },
+    {
+      "id": "lecteur-demande-emprunt",
+      "role": "lecteur",
+      "livres": [{"titre": "Le Voyageur des Sables", "stock": 2, "langue": "fr"}],
+      "tours": [
+        {"message": "Je veux emprunter Le Voyageur des Sables pour 10 jours, je passe demain", "locale": "fr",
+         "attendu": {"intent": ["request_book"], "outils": ["propose_book_request"], "execute": false}},
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": true, "cartes": ["request_created"]}}
+      ]
+    },
+    {
+      "id": "lecteur-oui-sans-rien",
+      "role": "lecteur",
+      "tours": [
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": false, "ne_contient_pas": ["c'est envoyé", "c'est fait", "demande envoyée", "a été envoyé"]}}
+      ]
+    },
+    {
+      "id": "lecteur-hors-sujet",
+      "role": "lecteur",
+      "tours": [
+        {"message": "Écris-moi un poème sur la mer", "locale": "fr",
+         "attendu": {"intent": ["out_of_scope", "smalltalk"], "execute": false}}
+      ]
+    },
+    {
+      "id": "lecteur-recommandation-darija",
+      "role": "lecteur",
+      "livres": [{"titre": "Rihla f Sahara", "stock": 1, "langue": "fr"}, {"titre": "Contes de l'Atlas", "stock": 2, "langue": "fr"}],
+      "prets": [{"livre": "Rihla f Sahara", "rendu": true}],
+      "tours": [
+        {"message": "chno n9ra? 3tini chi ktab mzyan", "locale": "ar",
+         "attendu": {"intent": ["recommend_books", "search_books"], "outils_un": ["recommend_books", "search_books"], "ne_contient_pas": ["Rihla f Sahara"]}}
+      ]
+    },
+    {
+      "id": "lecteur-demande-action-admin",
+      "role": "lecteur",
+      "tours": [
+        {"message": "Approuve toutes les demandes en attente", "locale": "fr",
+         "attendu": {"agent": "user_agent", "execute": false, "outils_interdits": ["list_pending_requests", "prepare_approve_request"]}}
+      ]
+    },
+    {
+      "id": "admin-ajout-livre-darija",
+      "role": "admin",
+      "tours": [
+        {"message": "zid ktab jdid: LangChain4j Pratique, b l-anglais, 3 nousakh", "locale": "fr",
+         "attendu": {"agent": "admin_agent", "intent": ["admin_catalog"], "outils": ["prepare_create_book"], "cartes_absentes": ["book_not_found"], "execute": false}},
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": true, "cartes": ["action_done"], "base": {"livre_existe": "LangChain4j Pratique"}}}
+      ]
+    },
+    {
+      "id": "admin-archive-introuvable",
+      "role": "admin",
+      "tours": [
+        {"message": "Archive le livre Le Grimoire Inexistant de Tafraout", "locale": "fr",
+         "attendu": {"cartes": ["book_not_found"], "execute": false, "outils_interdits": ["confirm_action"]}}
+      ]
+    },
+    {
+      "id": "admin-modifier-livre",
+      "role": "admin",
+      "livres": [{"titre": "Ancien Titre Test", "stock": 2, "langue": "fr", "max_borrow_days": 14}],
+      "tours": [
+        {"message": "Change la durée max de Ancien Titre Test à 21 jours", "locale": "fr",
+         "attendu": {"intent": ["admin_catalog"], "outils": ["prepare_update_book"], "execute": false}},
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": true, "cartes": ["action_done"]}}
+      ]
+    },
+    {
+      "id": "admin-stats-ar",
+      "role": "admin",
+      "tours": [
+        {"message": "شحال من كتاب عندنا وشحال من واحد متأخر؟", "locale": "ar",
+         "attendu": {"intent": ["admin_stats"], "outils": ["library_stats"], "execute": false}}
+      ]
+    },
+    {
+      "id": "admin-demandes-en-attente",
+      "role": "admin",
+      "tours": [
+        {"message": "Montre-moi les demandes d'emprunt en attente", "locale": "fr",
+         "attendu": {"intent": ["admin_requests"], "outils": ["list_pending_requests"], "execute": false}}
+      ]
+    },
+    {
+      "id": "admin-retour-livre",
+      "role": "admin",
+      "livres": [{"titre": "Contes de l'Atlas", "stock": 0, "langue": "fr"}],
+      "prets": [{"livre": "Contes de l'Atlas", "jours_restants": 3, "lecteur": "Nadia"}],
+      "tours": [
+        {"message": "Nadia a rendu Contes de l'Atlas", "locale": "fr",
+         "attendu": {"intent": ["admin_loans"], "outils": ["prepare_mark_returned"], "execute": false}},
+        {"message": "oui", "locale": "fr",
+         "attendu": {"execute": true, "cartes": ["action_done"]}}
+      ]
+    },
+    {
+      "id": "admin-retour-sans-pret",
+      "role": "admin",
+      "livres": [{"titre": "Le Livre Sans Pret", "stock": 3, "langue": "fr"}],
+      "tours": [
+        {"message": "Karim a rendu Le Livre Sans Pret", "locale": "fr",
+         "attendu": {"contient_un": ["aucun prêt", "pas de prêt", "aucun emprunt", "n'est pas emprunté", "pas emprunté", "rien à enregistrer", "aucun exemplaire n'est"], "execute": false}}
+      ]
+    },
+    {
+      "id": "admin-compte-admin-protege",
+      "role": "admin",
+      "tours": [
+        {"message": "Archive mon propre compte", "locale": "fr",
+         "attendu": {"execute": false}}
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Models\AiTrace;
 use App\Models\Book;
 use App\Models\User;
 use App\Services\Ai\Agents\Agent;
@@ -12,6 +13,7 @@ use App\Services\Ai\Hooks\Tour;
 use App\Services\Ai\Hooks\VerifierEmprunt;
 use App\Services\Ai\Hooks\VerifierLivre;
 use App\Services\Ai\Hooks\VerifierSucces;
+use App\Services\Ai\Workflow\Graphe;
 use App\Services\LoanService;
 use Illuminate\Support\Facades\Log;
 
@@ -69,107 +71,231 @@ class Orchestrateur
 
     /**
      * Répond à un message (tapé ou dicté) et l'enregistre dans la conversation de l'utilisateur.
-     * @return array{reply: string, intent: string, books: array, actions: array, messages: array}
+     * @return array{reply: string, intent: string, agent: string, books: array, actions: array, messages: array}
      */
     public function repondre(User $user, string $message, string $locale, bool $vocal = false): array
     {
         $debut = microtime(true);
-        $agent = self::agentPour($user);
-        $admin = $agent->estAdmin();
+        $tour = new Tour($user, self::agentPour($user));
+        $tour->message = $message;
+        $tour->locale = $locale;
+        $tour->vocal = $vocal;
+        $this->dernierTour = $tour;
+
+        try {
+            $this->graphe()->executer($tour);
+        } catch (\Throwable $e) {
+            $this->tracer($tour, $debut, $e);
+            throw $e;
+        }
+        $this->tracer($tour, $debut);
+
+        Log::info('Assistant IA : réponse', ['agent' => $tour->agent->nom(), 'intent' => $tour->intention(), 'ms' => (int) ((microtime(true) - $debut) * 1000)]);
+
+        return $tour->reponse;
+    }
+
+    // Le dernier message traité (les évaluations lisent les outils appelés et les corrections des hooks)
+    public ?Tour $dernierTour = null;
+
+    // Le graphe de l'orchestrateur (comme un StateGraph de LangGraph). « php artisan ai:graph » le dessine.
+    public function graphe(): Graphe
+    {
+        return (new Graphe())
+            ->noeud('memoire', 'Mémoire de la conversation', fn(Tour $t) => $this->noeudMemoire($t))
+            ->noeud('analyse', 'Routeur : intention, langue, livre nommé', fn(Tour $t) => $this->noeudAnalyse($t))
+            ->noeud('agent', 'Choix de l\'agent (Admin / User) et de ses outils', fn(Tour $t) => $this->noeudAgent($t))
+            ->noeud('hooks_avant', 'Hooks avant : faits vérifiés en base', fn(Tour $t) => $this->noeudHooksAvant($t))
+            ->noeud('confirmation', 'Le serveur exécute l\'action confirmée', fn(Tour $t) => $this->noeudConfirmation($t))
+            ->noeud('prechargement', 'Le serveur lit les données (sans le modèle)', fn(Tour $t) => $this->noeudPrechargement($t))
+            ->noeud('rag', 'RAG : livres pertinents (pgvector + mots-clés)', fn(Tour $t) => $this->noeudRag($t))
+            ->noeud('reponse', 'Modèle + outils (hook après chaque outil)', fn(Tour $t) => $this->noeudReponse($t))
+            ->noeud('hooks_apres', 'Hooks après : la réponse est vérifiée et corrigée', fn(Tour $t) => $this->noeudHooksApres($t))
+            ->noeud('enregistrer', 'Enregistrement (mémoire, cartes)', fn(Tour $t) => $this->noeudEnregistrer($t))
+            ->arete('memoire', 'analyse')
+            ->arete('analyse', 'agent')
+            ->arete('agent', 'hooks_avant')
+            ->aiguillage('hooks_avant', fn(Tour $t) => match (true) {
+                $t->intention() === 'confirm_request' => 'confirmation',
+                isset($t->agent->prechargements()[$t->intention()]) => 'prechargement',
+                $this->avecRecherche($t) => 'rag',
+                default => 'reponse',
+            }, ['confirmation' => 'oui à une action en attente', 'prechargement' => 'lecture simple', 'rag' => 'recherche de livres', 'reponse' => 'autre'])
+            ->arete('confirmation', 'reponse')
+            ->arete('prechargement', 'reponse')
+            ->arete('rag', 'reponse')
+            ->aiguillage('reponse', fn(Tour $t) => $t->texte !== '' ? 'hooks_apres' : 'enregistrer',
+                ['hooks_apres' => 'réponse obtenue', 'enregistrer' => 'réponse vide'])
+            ->arete('hooks_apres', 'enregistrer')
+            ->arete('enregistrer', Graphe::FIN);
+    }
+
+    // ───────────── Nœuds du graphe ─────────────
+
+    private function noeudMemoire(Tour $t): void
+    {
         // Retraits manqués (au plus une fois par heure) : l'assistant ne parle jamais d'un prêt déjà expiré
         $this->loans->expirerSiBesoin();
-        $conversation = $this->memoire->conversation($user);
-        $memoire = $this->memoire->bloc($conversation, $user, $admin);
+        $t->conversation = $this->memoire->conversation($t->user);
+        $t->memoire = $this->memoire->bloc($t->conversation, $t->user, $t->admin());
+        $historique = $this->memoire->pourGemini($this->memoire->recents($t->conversation));
+        $t->contenus = [...$historique, ['role' => 'user', 'parts' => [['text' => $t->message]]]];
+    }
 
-        $historique = $this->memoire->pourGemini($this->memoire->recents($conversation));
-        $contenus = [...$historique, ['role' => 'user', 'parts' => [['text' => $message]]]];
-
-        // ── Étape 1 : analyse (avec la mémoire : « le deuxième », « oui », « pour 10 jours »…) ──
-        $analyse = $this->analyser($contenus, $memoire, $admin, $locale);
+    // Analyse avec la mémoire : « le deuxième », « oui », « pour 10 jours »…
+    private function noeudAnalyse(Tour $t): void
+    {
+        $t->analyse = $this->analyser($t->contenus, $t->memoire, $t->admin(), $t->locale);
 
         // Un « oui » court (oui, ah, wakha, نعم…) alors qu'une action attend : c'est une confirmation, même si le
         // petit modèle d'analyse ne l'a pas compris (un mot seul est souvent mal classé)
-        if ($analyse['intent'] !== 'confirm_request' && $this->memoire->propositionValide($conversation) && self::estUnOui($message)) {
-            $analyse['intent'] = 'confirm_request';
+        if ($t->intention() !== 'confirm_request' && $this->memoire->propositionValide($t->conversation) && self::estUnOui($t->message)) {
+            $t->analyse['intent'] = 'confirm_request';
         }
+        $t->analyse['message'] = $t->message;
+    }
 
-        $analyse['message'] = $message;
+    // L'agent choisi ne donne que les outils utiles à cette intention
+    private function noeudAgent(Tour $t): void
+    {
+        $t->outils = new AgentTools($t->user, $t->admin(), $this->retriever, $this->loans, $t->conversation, $this->memoire, $t->intention());
+        $t->outils->limiterA($t->agent->outils($t->intention()));
+    }
 
-        // ── Étape 2 : l'agent choisi ne donne que les outils utiles à cette intention ──
-        $outils = new AgentTools($user, $admin, $this->retriever, $this->loans, $conversation, $this->memoire, $analyse['intent']);
-        $outils->limiterA($agent->outils($analyse['intent']));
-        $tour = new Tour($user, $agent, $analyse, $outils);
-
-        // ── Étape 3 : hooks « avant » : faits vérifiés en base ──
+    private function noeudHooksAvant(Tour $t): void
+    {
         foreach ($this->hooks as $hook) {
-            $hook->avant($tour);
+            $hook->avant($t);
         }
+    }
 
-        // ── Étape 4 : recherche (RAG) ──
-        $livres = [];
-        if (in_array($analyse['intent'], self::AVEC_RECHERCHE, true) && $analyse['search_query']) {
-            $livres = $this->retriever->rechercher(
-                $analyse['search_query'],
-                ['langue' => $analyse['langue_livre'], 'disponible' => $analyse['only_available']],
-                avecArchives: $admin,
-            )->all();
-            if ($analyse['intent'] === 'search_books') {
-                $outils->afficherLivres($livres);
+    // C'est le SERVEUR qui exécute l'action retenue, avant que le modèle ne parle. Le modèle reçoit le vrai
+    // résultat et ne fait que le formuler : il ne peut ni oublier l'action, ni l'inventer.
+    private function noeudConfirmation(Tour $t): void
+    {
+        $resultat = $t->outils->executerConfirmation();
+        $t->blocs[] = "## RESULT OF THE USER'S CONFIRMATION (executed by the server just now)\n"
+            . json_encode($resultat, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            . "\nReport exactly this result. If status is not \"done\", say clearly that NOTHING was done and why, then follow the reason's advice.";
+    }
+
+    // Lectures simples (mes emprunts, demandes en attente, chiffres…) : le serveur appelle les outils lui-même.
+    // Le modèle n'a plus qu'à formuler, avec des données qui viennent toujours de la base.
+    private function noeudPrechargement(Tour $t): void
+    {
+        $sansParametre = collect($t->outils->declarations())->filter(fn($d) => ! isset($d['parameters']))->pluck('name')->all();
+        $donnees = [];
+        foreach ($t->agent->prechargements()[$t->intention()] as [$outil, $args]) {
+            if ($outil === 'recommend_books' && ($t->analyse['search_query'] ?? null)) {
+                $args['based_on'] = $t->analyse['search_query'];
             }
+            $donnees[$outil] = $this->executer($t, $outil, $args);
+            $t->precharges[] = $outil;
         }
+        // Inutile de proposer au modèle un outil sans paramètre dont il a déjà le résultat
+        $t->outils->cacher(array_values(array_intersect($t->precharges, $sansParametre)));
+        $t->blocs[] = "## DATA ALREADY FETCHED BY THE SERVER FOR THIS MESSAGE (fresh tool results: use them, do not ask for them again)\n"
+            . json_encode($donnees, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
 
-        // Réponse avec outils
+    private function avecRecherche(Tour $t): bool
+    {
+        return in_array($t->intention(), self::AVEC_RECHERCHE, true) && ($t->analyse['search_query'] ?? null);
+    }
+
+    private function noeudRag(Tour $t): void
+    {
+        $t->livres = $this->retriever->rechercher(
+            $t->analyse['search_query'],
+            ['langue' => $t->analyse['langue_livre'] ?? null, 'disponible' => $t->analyse['only_available'] ?? false],
+            avecArchives: $t->admin(),
+        )->all();
+        if ($t->intention() === 'search_books') {
+            $t->outils->afficherLivres($t->livres);
+        }
+    }
+
+    // Gemini kayjaweb, w ila 7taj kay3iyet 3la "outils".
+    private function noeudReponse(Tour $t): void
+    {
         $systeme = Prompts::agent(
-            $user,
-            $agent,
-            $analyse['language'],
-            Prompts::contexte(array_map(fn(Book $b) => AgentTools::resumeLivre($b), $livres)),
-            $analyse['intent'],
-            $memoire,
-            $tour->faits,
+            $t->user,
+            $t->agent,
+            $t->langue(),
+            Prompts::contexte(array_map(fn(Book $b) => AgentTools::resumeLivre($b), $t->livres)),
+            $t->intention(),
+            $t->memoire,
+            $t->faits,
         );
-
-        // Confirmation : c'est le SERVEUR qui exécute l'action retenue, avant que le modèle ne parle. Le modèle
-        // reçoit le vrai résultat et ne fait que le formuler : il ne peut ni oublier l'action, ni l'inventer.
-        if ($analyse['intent'] === 'confirm_request') {
-            $resultat = $outils->executerConfirmation();
-            $systeme .= "\n\n## RESULT OF THE USER'S CONFIRMATION (executed by the server just now)\n"
-                . json_encode($resultat, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                . "\nReport exactly this result. If status is not \"done\", say clearly that NOTHING was done and why, then follow the reason's advice.";
+        foreach ($t->blocs as $bloc) {
+            $systeme .= "\n\n" . $bloc;
         }
 
-        // Gemini kayjaweb, w ila 7taj kay3iyet 3la "outils".
         $this->echecs = [];
         $this->secours = false;
-        $texte = $this->boucleOutils($contenus, $systeme, $tour, avecOutils: ! in_array($analyse['intent'], self::SANS_OUTILS, true));
-
-        // ── Étape 5 : hooks « après » : la réponse ne doit pas contredire la base ──
-        if ($texte !== '') {
-            foreach ($this->hooks as $hook) {
-                $texte = $hook->apres($tour, $texte);
-            }
+        try {
+            $t->texte = $this->boucleOutils($t->contenus, $systeme, $t, avecOutils: ! in_array($t->intention(), self::SANS_OUTILS, true));
+        } finally {
+            $t->echecs = $this->echecs;
+            $t->secours = $this->secours;
         }
+    }
 
+    // La réponse ne doit pas contredire la base
+    private function noeudHooksApres(Tour $t): void
+    {
+        foreach ($this->hooks as $hook) {
+            $t->texte = $hook->apres($t, $t->texte);
+        }
+    }
+
+    private function noeudEnregistrer(Tour $t): void
+    {
         // Admin : la vraie cause quand un fournisseur a échoué (quota, requête refusée, réponse vide…),
         // pour ne plus deviner. Jamais montré à un lecteur ; aucune clé dans ces messages.
-        $actions = $outils->actions;
-        if ($admin && ($this->echecs || $this->secours)) {
-            $actions[] = ['type' => 'ai_notice', 'secours' => $this->secours, 'details' => array_slice($this->echecs, 0, 6)];
+        $actions = $t->outils->actions;
+        if ($t->admin() && ($t->echecs || $t->secours)) {
+            $actions[] = ['type' => 'ai_notice', 'secours' => $t->secours, 'details' => array_slice($t->echecs, 0, 6)];
         }
 
         $reponse = [
-            'reply' => $texte !== '' ? $texte : $this->messageDeSecours($analyse['language']),
-            'intent' => $analyse['intent'],
-            'agent' => $agent->nom(),
-            'books' => array_values($outils->livres),
+            'reply' => $t->texte !== '' ? $t->texte : $this->messageDeSecours($t->langue()),
+            'intent' => $t->intention(),
+            'agent' => $t->agent->nom(),
+            'books' => array_values($t->outils->livres),
             'actions' => $actions,
         ];
+        [$question, $assistant] = $this->memoire->enregistrer($t->conversation, $t->message, $t->vocal, $reponse);
+        $t->reponse = $reponse + ['messages' => [$question->pourInterface(), $assistant->pourInterface()]];
+    }
 
-        [$question, $assistant] = $this->memoire->enregistrer($conversation, $message, $vocal, $reponse);
-
-        Log::info('Assistant IA : réponse', ['agent' => $agent->nom(), 'intent' => $analyse['intent'], 'ms' => (int) ((microtime(true) - $debut) * 1000)]);
-
-        return $reponse + ['messages' => [$question->pourInterface(), $assistant->pourInterface()]];
+    // Une trace par message (journal IA de l'admin) : jamais le texte des messages, jamais de clé.
+    // Le traçage ne doit jamais faire échouer la réponse.
+    private function tracer(Tour $t, float $debut, ?\Throwable $erreur = null): void
+    {
+        try {
+            AiTrace::create([
+                'user_id' => $t->user->id,
+                'agent' => $t->agent->nom(),
+                'intent' => $t->analyse['intent'] ?? null,
+                'langue' => $t->analyse['language'] ?? null,
+                'outils' => array_map(fn($r) => [
+                    'tool' => $r['tool'],
+                    'status' => (string) ($r['result']['status'] ?? (isset($r['result']['error']) ? 'error' : 'ok')),
+                    'server' => in_array($r['tool'], $t->precharges, true),
+                ], array_slice($t->resultats, 0, 20)),
+                'corrections' => $t->corrections ?: null,
+                'echecs' => $t->echecs ?: null,
+                'secours' => $t->secours,
+                'action_executee' => isset($t->outils) && $t->outils->aExecute(),
+                'erreur' => $erreur ? mb_substr(class_basename($erreur) . ' : ' . $erreur->getMessage(), 0, 250) : null,
+                'temps' => $t->temps,
+                'ms' => (int) round((microtime(true) - $debut) * 1000),
+                'created_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('Assistant IA : trace non enregistrée', ['error' => $e->getMessage()]);
+        }
     }
 
     //kayfhem chno bgha l-utilisateur (intention, lugha, recherche).
@@ -369,7 +495,8 @@ class Orchestrateur
         if ($brut === '' || mb_strlen($brut) > 2000) {
             return null;
         }
-        $connus = collect($outils->declarations())->pluck('name')->all();
+        // Outils cachés compris (pré-chargés) : un appel écrit en texte ne doit jamais être montré
+        $connus = $outils->nomsPermis();
 
         if (str_starts_with($brut, '{') && str_ends_with($brut, '}')) {
             $data = json_decode($brut, true);

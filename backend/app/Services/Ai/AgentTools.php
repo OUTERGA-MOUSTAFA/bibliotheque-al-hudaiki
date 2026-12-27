@@ -58,6 +58,9 @@ class AgentTools
     // Sous-ensemble d'outils choisi par l'agent (Admin / Lecteur) pour cette intention ; null = tous ceux du rôle
     private ?array $autorises = null;
 
+    // Outils sans paramètre déjà appelés par le serveur (pré-chargement) : plus proposés au modèle
+    private array $caches = [];
+
     // La confirmation de ce tour a déjà été exécutée par le serveur (Orchestrateur) : le modèle ne la refait pas
     private bool $confirmationFaite = false;
     // Une action a vraiment été écrite en base pendant ce tour
@@ -87,6 +90,23 @@ class AgentTools
     // l-lista li kanwerriw l Gemini (chno y9der y3iyet 3lih).
     // Déclarations envoyées à Gemini (schéma OpenAPI)
     public function declarations(): array
+    {
+        return array_values(array_filter($this->declarationsAutorisees(), fn($d) => ! in_array($d['name'], $this->caches, true)));
+    }
+
+    // Le serveur a déjà donné le résultat de ces outils au modèle : inutile de les lui proposer
+    public function cacher(array $noms): void
+    {
+        $this->caches = array_values(array_unique([...$this->caches, ...$noms]));
+    }
+
+    /** @return list<string> outils que ce rôle et cet agent permettent, cachés compris */
+    public function nomsPermis(): array
+    {
+        return collect($this->declarationsAutorisees())->pluck('name')->all();
+    }
+
+    private function declarationsAutorisees(): array
     {
         $toutes = $this->declarationsDuRole();
 
@@ -244,7 +264,8 @@ class AgentTools
     // Exécute un outil demandé par le modèle. Ne lève jamais d'erreur : renvoie un résultat lisible.
     public function executer(string $nom, array $args): array
     {
-        $outils = collect($this->declarations())->pluck('name')->all();
+        // Un outil caché (déjà pré-chargé) reste permis : seul le rôle et l'agent décident
+        $outils = collect($this->declarationsAutorisees())->pluck('name')->all();
         if (! in_array($nom, $outils, true)) {
             return ['error' => 'Unknown or forbidden tool'];
         }

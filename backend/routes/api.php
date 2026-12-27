@@ -108,6 +108,9 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::post('/loan-requests/{loanRequest}/reject', [LoanRequestController::class, 'reject']);
 
     // Utilisateurs
+    // Journal de l'assistant IA (traçage)
+    Route::get('/ai-traces', [\App\Http\Controllers\Api\AiTraceController::class, 'index']);
+    Route::get('/ai-traces/stats', [\App\Http\Controllers\Api\AiTraceController::class, 'stats']);
     Route::get('/users', [AdminController::class, 'users']);
     Route::patch('/users/{user}/archive', [AdminController::class, 'archiveUser']);
     Route::patch('/users/{user}/restore', [AdminController::class, 'restoreUser']);
