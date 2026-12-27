@@ -118,7 +118,7 @@
     "borrow_cta": "Emprunter",
     "out_of_stock": "Ce livre n’est plus disponible pour le moment.",
     "login_to_borrow": "Connectez-vous pour emprunter ce livre.",
-    "borrowed": "Livre emprunté ! Retrouvez-le dans « Mes emprunts ».",
+    "borrowed": "Livre réservé ! Passez le chercher à la bibliothèque dans les 2 jours, sinon la réservation est annulée. Suivi dans « Mes emprunts ».",
     "borrow_error": "L’emprunt a échoué.",
     "languages": {
       "ar": "Arabe",

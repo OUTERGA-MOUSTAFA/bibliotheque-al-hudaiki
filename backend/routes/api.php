@@ -22,11 +22,14 @@ Route::get('/health', fn() => response()->json(['status' => 'ok', 'time' => now(
 Route::post('/contact', [ContactController::class, 'store'])->middleware('throttle:auth');
 Route::post('/contact/verify', [ContactController::class, 'verify'])->middleware('throttle:contact-code');
 Route::post('/contact/resend', [ContactController::class, 'resend'])->middleware('throttle:contact-code');
-Route::get('/books', [BookController::class, 'index']);
-Route::get('/books/{book:slug}', [BookController::class, 'show']);
-Route::get('/categories', [CategoryController::class, 'index']);
-Route::get('/sponsors', [SponsorController::class, 'index']);
-Route::get('/hero', [HeroController::class, 'show']);
+// Lectures publiques : cache HTTP court pour les visiteurs non connectés (App\Http\Middleware\CachePublic)
+Route::middleware(\App\Http\Middleware\CachePublic::class)->group(function () {
+    Route::get('/books', [BookController::class, 'index']);
+    Route::get('/books/{book:slug}', [BookController::class, 'show']);
+    Route::get('/categories', [CategoryController::class, 'index']);
+    Route::get('/sponsors', [SponsorController::class, 'index']);
+    Route::get('/hero', [HeroController::class, 'show']);
+});
 
 // 🛡️ Auth (protégé par rate limiter)
 Route::middleware('throttle:auth')->group(function () {
@@ -61,7 +64,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/favorites', [FavoriteController::class, 'index']);
     Route::post('/favorites/{book}', [FavoriteController::class, 'toggle']);
     Route::get('/my-loans', [LoanController::class, 'myLoans']);
-    Route::post('/loans', [LoanController::class, 'store']);
+    Route::post('/loans', [LoanController::class, 'store'])->middleware('throttle:loans');
 
     // Demandes d'emprunt (assistant IA) : validées par l'admin
     Route::get('/my-loan-requests', [LoanRequestController::class, 'mine']);

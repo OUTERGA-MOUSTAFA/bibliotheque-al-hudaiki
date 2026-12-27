@@ -79,7 +79,7 @@ class LibraryFlowTest extends TestCase
 
         $this->getJson('/api/my-loans')
             ->assertOk()
-            ->assertJsonPath('data.0.statut', 'en cours')
+            ->assertJsonPath('data.0.statut', 'à retirer') // réservé jusqu'à ce que le lecteur vienne le chercher
             ->assertJsonPath('data.0.book.id', $book->id);
 
         Sanctum::actingAs($this->admin());

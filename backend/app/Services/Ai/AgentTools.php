@@ -1077,7 +1077,8 @@ class AgentTools
             return ['error' => 'Name too short'];
         }
 
-        $lecteurs = User::where(fn($q) => $q->whereLike('nom', "%{$nom}%")->orWhereLike('prenom', "%{$nom}%"))
+        $motif = \App\Support\Like::contient($nom);
+        $lecteurs = User::where(fn($q) => $q->whereLike('nom', $motif)->orWhereLike('prenom', $motif))
             ->withCount([
                 'loans as active_loans' => fn($q) => $q->whereNull('date_retour_reelle'),
                 'loans as late_loans' => fn($q) => $q->whereNull('date_retour_reelle')->whereDate('date_retour_prevue', '<', today()),

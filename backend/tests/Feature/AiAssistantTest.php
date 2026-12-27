@@ -1309,6 +1309,20 @@ class AiAssistantTest extends TestCase
         }
     }
 
+    public function test_un_plafond_global_protege_le_quota_contre_les_comptes_multiples(): void
+    {
+        config(['ai.global_daily_limit' => 2]);
+        $this->fakeGemini(array_fill(0, 6, [['text' => 'Bonjour !']]), ['intent' => 'smalltalk']);
+
+        foreach (range(1, 2) as $i) {
+            Sanctum::actingAs($this->lecteur());
+            $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertOk();
+        }
+        // Un troisième compte tout neuf est bloqué aussi : le plafond est pour tout le site
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertStatus(429);
+    }
+
     public function test_un_fournisseur_sans_cle_est_ignore(): void
     {
         config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);

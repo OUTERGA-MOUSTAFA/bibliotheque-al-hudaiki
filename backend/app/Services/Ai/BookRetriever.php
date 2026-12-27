@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Support\Like;
 use App\Models\Book;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -98,11 +99,12 @@ class BookRetriever
 
         if ($mots->isNotEmpty()) {
             $query->where(function ($q) use ($mots, $question) {
-                $q->whereLike('titre', '%' . $question . '%');
+                $q->whereLike('titre', Like::contient($question));
                 foreach ($mots as $mot) {
-                    $q->orWhereLike('titre', "%{$mot}%")
-                        ->orWhereLike('description', "%{$mot}%")
-                        ->orWhereLike('resume', "%{$mot}%");
+                    $motif = Like::contient($mot);
+                    $q->orWhereLike('titre', $motif)
+                        ->orWhereLike('description', $motif)
+                        ->orWhereLike('resume', $motif);
                 }
             });
         }

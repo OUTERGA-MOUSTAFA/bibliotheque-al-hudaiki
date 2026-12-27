@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Book;
+use App\Support\Like;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller;
@@ -48,12 +49,14 @@ class BookController extends Controller
     {
         abort_if($book->statut === 'archive', 404);
 
+        // Les 30 avis les plus récents seulement (un livre très lu peut en avoir des milliers) ;
+        // le nombre total vient de la base
         $book->load([
             'categorie',
-            'reviews' => fn($q) => $q->latest(),
+            'reviews' => fn($q) => $q->latest()->limit(30),
             'reviews.user:id,nom,prenom',
             'reviews.user.photo',
-        ]);
+        ])->loadCount('reviews');
 
         // Route publique : si un token est envoyé, on personnalise la réponse pour ce lecteur.
         // Le @var indique à l'éditeur le vrai type (sinon il ne voit que l'interface Authenticatable).
@@ -63,7 +66,8 @@ class BookController extends Controller
         return response()->json(array_merge($book->toArray(), [
             'is_favorited' => $user ? $book->favorites()->where('user_id', $user->id)->exists() : false,
             'can_review' => $user ? $user->loans()->where('book_id', $book->id)->exists() : false,
-            'my_review' => $user ? $book->reviews->firstWhere('user_id', $user->id) : null,
+            // Son propre avis, même s'il n'est pas parmi les 30 derniers
+            'my_review' => $user ? ($book->reviews->firstWhere('user_id', $user->id) ?? $book->reviews()->where('user_id', $user->id)->first()) : null,
         ]));
     }
 
@@ -146,9 +150,10 @@ class BookController extends Controller
         if ($search = $this->texte($request, 'q', 100)) {
             // whereLike = insensible à la casse (ILIKE sur PostgreSQL)
             $query->where(function ($q) use ($search) {
-                $q->whereLike('titre', "%{$search}%")
-                    ->orWhereLike('resume', "%{$search}%")
-                    ->orWhereLike('description', "%{$search}%");
+                $motif = Like::contient($search);
+                $q->whereLike('titre', $motif)
+                    ->orWhereLike('resume', $motif)
+                    ->orWhereLike('description', $motif);
             });
         }
         if ($categorie = $this->texte($request, 'categorie', 10)) $query->where('categorie_id', (int) $categorie);

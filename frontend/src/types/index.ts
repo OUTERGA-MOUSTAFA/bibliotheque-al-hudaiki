@@ -99,7 +99,9 @@ export interface BookDetails extends Book {
   is_favorited: boolean;
   can_review: boolean;
   my_review: (Review & { user_id: number }) | null;
+  // Les 30 avis les plus récents ; reviews_count = le vrai total
   reviews: (Review & { user_id: number })[];
+  reviews_count?: number;
 }
 
 export interface ContactMessage {

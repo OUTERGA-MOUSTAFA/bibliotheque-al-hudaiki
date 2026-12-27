@@ -218,4 +218,77 @@ class AttackScenariosTest extends TestCase
         $cache = $this->withToken($token)->getJson('/api/me')->assertOk()->headers->get('Cache-Control');
         $this->assertStringContainsString('no-store', $cache);
     }
+
+    // ───────────── Audit du 27/12 : jokers de recherche, emprunts en rafale, debug en production, cache ─────────────
+
+    public function test_chercher_un_joker_ne_renvoie_pas_tout_le_catalogue(): void
+    {
+        \App\Models\Book::factory()->create(['titre' => 'Contes du Souss']);
+        \App\Models\Book::factory()->create(['titre' => 'Remise 100% garantie']);
+
+        $this->getJson('/api/books?q=%')->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.titre', 'Remise 100% garantie');
+        $this->getJson('/api/books?q=_')->assertOk()->assertJsonPath('total', 0);
+        $this->getJson('/api/books?q=' . urlencode('%_%_%_%'))->assertOk()->assertJsonPath('total', 0);
+    }
+
+    public function test_les_emprunts_en_rafale_sont_limites(): void
+    {
+        $book = \App\Models\Book::factory()->create(['stock' => 50]);
+        \Laravel\Sanctum\Sanctum::actingAs($this->lecteur());
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson('/api/loans', ['book_id' => $book->id, 'borrow_duration' => 7]);
+        }
+        $this->postJson('/api/loans', ['book_id' => $book->id, 'borrow_duration' => 7])->assertStatus(429);
+        // Les règles tiennent même pendant la rafale : 3 livres au plus
+        $this->assertLessThanOrEqual(3, \App\Models\Loan::count());
+    }
+
+    public function test_app_debug_est_coupe_en_production(): void
+    {
+        $this->app->detectEnvironment(fn() => 'production');
+        config(['app.debug' => true]);
+
+        (new \App\Providers\AppServiceProvider($this->app))->boot();
+
+        $this->assertFalse(config('app.debug'));
+    }
+
+    public function test_les_lectures_publiques_sont_cachees_mais_jamais_celles_d_un_connecte(): void
+    {
+        $book = \App\Models\Book::factory()->create();
+
+        $public = $this->getJson('/api/books')->assertOk();
+        $this->assertStringContainsString('public', $public->headers->get('Cache-Control'));
+        $this->assertStringContainsString('max-age=60', $public->headers->get('Cache-Control'));
+        $this->assertStringContainsString('Authorization', $public->headers->get('Vary'));
+
+        $token = $this->lecteur()->createToken('t')->plainTextToken;
+        $prive = $this->withToken($token)->getJson("/api/books/{$book->slug}")->assertOk();
+        $this->assertStringContainsString('no-store', $prive->headers->get('Cache-Control'));
+        $this->assertStringNotContainsString('public', $prive->headers->get('Cache-Control'));
+
+        // Une erreur n'est jamais mise en cache
+        $this->assertStringNotContainsString('public', (string) $this->getJson('/api/books/nexiste-pas')->assertNotFound()->headers->get('Cache-Control'));
+    }
+
+    public function test_la_fiche_d_un_livre_limite_les_avis_et_donne_le_vrai_total(): void
+    {
+        $book = \App\Models\Book::factory()->create();
+        $auteurs = User::factory()->count(35)->create(['nom' => 'Avis', 'prenom' => 'Lecteur']);
+        foreach ($auteurs as $i => $u) {
+            \App\Models\Review::create(['user_id' => $u->id, 'book_id' => $book->id, 'note' => 4, 'commentaire' => "Avis {$i}"]);
+        }
+
+        $this->getJson("/api/books/{$book->slug}")->assertOk()
+            ->assertJsonCount(30, 'reviews')
+            ->assertJsonPath('reviews_count', 35);
+    }
+
+    public function test_les_index_de_recherche_trigrammes_existent(): void
+    {
+        $index = collect(\Illuminate\Support\Facades\DB::select("select indexname from pg_indexes where indexname like '%_trgm'"))->pluck('indexname');
+        $this->assertContains('books_titre_trgm', $index);
+        $this->assertContains('users_email_trgm', $index);
+    }
 }

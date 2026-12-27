@@ -25,6 +25,9 @@ return [
     // Chaîne de secours : si un fournisseur ne répond pas (quota, panne, lenteur), le suivant répond
     // au même message. Un fournisseur sans clé est ignoré. Les embeddings (RAG) et les messages vocaux
     // restent chez Gemini : les vecteurs déjà stockés dans Neon ont été calculés par Gemini.
+    // Plafond de messages à l'assistant par jour pour TOUT le site (protège le quota des fournisseurs)
+    'global_daily_limit' => (int) env('AI_GLOBAL_DAILY_LIMIT', 3000),
+
     'providers' => array_filter(array_map('trim', explode(',', (string) env('AI_PROVIDERS', 'gemini,groq,openrouter')))),
 
     // Groq : gratuit sans carte bancaire (limites par modèle, voir console.groq.com/settings/limits)

@@ -48,14 +48,30 @@ class LoanPickupTest extends TestCase
         return LoanService::aujourdhui()->addDays($decalage)->toDateString();
     }
 
-    public function test_le_bouton_emprunter_cree_un_pret_deja_retire(): void
+    public function test_le_bouton_emprunter_reserve_le_livre_qui_doit_etre_retire(): void
     {
         $book = Book::factory()->create(['stock' => 2]);
         Sanctum::actingAs($this->lecteur());
 
         $this->postJson('/api/loans', ['book_id' => $book->id, 'borrow_duration' => 7])->assertCreated();
 
-        $this->assertNotNull(Loan::sole()->retire_at);
+        // À retirer au comptoir (avant : « retiré » tout de suite, un compte pouvait bloquer des livres sans venir)
+        $this->assertNull(Loan::sole()->retire_at);
+        $this->assertSame(1, $book->fresh()->stock);
+    }
+
+    public function test_un_emprunt_direct_jamais_retire_est_annule_et_le_livre_revient(): void
+    {
+        $book = Book::factory()->create(['stock' => 1]);
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/loans', ['book_id' => $book->id, 'borrow_duration' => 7])->assertCreated();
+        $this->assertSame(0, $book->fresh()->stock);
+
+        $this->travel((int) config('library.pickup_grace_days') + 1)->days();
+        $this->artisan('loans:expire-pickups')->assertSuccessful();
+
+        $this->assertSame(0, Loan::count());
+        $this->assertSame(1, $book->fresh()->stock);
     }
 
     public function test_approuver_depuis_la_page_cree_un_pret_a_retirer_au_jour_choisi(): void

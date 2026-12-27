@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rules\Password;
@@ -26,6 +27,13 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Filet de sécurité : APP_DEBUG=true en production afficherait les erreurs détaillées à n'importe qui
+        // (chemins, requêtes SQL, et parfois les variables d'environnement avec les clés). On le coupe.
+        if ($this->app->isProduction() && config('app.debug')) {
+            config(['app.debug' => false]);
+            Log::critical('APP_DEBUG=true en production : désactivé automatiquement. Mettez APP_DEBUG=false dans les variables.');
+        }
+
         // Mot de passe : 8 caractères minimum avec lettres et chiffres.
         // En production, on refuse aussi ceux qui ont fuité sur Internet (base Have I Been Pwned,
         // seuls les 5 premiers caractères du hash SHA-1 sont envoyés : le mot de passe ne sort pas).
@@ -54,10 +62,15 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // Assistant IA : chaque message coûte un appel payant à Gemini → 15 par minute et 200 par jour par compte
+        // + un plafond pour TOUT le site : des dizaines de comptes créés exprès ne peuvent pas vider le quota
         RateLimiter::for('ai', fn(Request $request) => [
             Limit::perMinute(15)->by('ai:' . ($request->user()?->id ?? $request->ip())),
             Limit::perDay(200)->by('ai-day:' . ($request->user()?->id ?? $request->ip())),
+            Limit::perDay((int) config('ai.global_daily_limit', 3000))->by('ai-global-day'),
         ]);
+
+        // Emprunts directs depuis la fiche d'un livre : pas de rafale (le stock est réservé à chaque emprunt)
+        RateLimiter::for('loans', fn(Request $request) => Limit::perMinute(10)->by('loans:' . ($request->user()?->id ?? $request->ip())));
 
         // Saisie du code de vérification du formulaire de contact (le code lui-même est limité à 5 essais)
         RateLimiter::for('contact-code', fn(Request $request) => Limit::perMinute(10)->by($request->ip()));

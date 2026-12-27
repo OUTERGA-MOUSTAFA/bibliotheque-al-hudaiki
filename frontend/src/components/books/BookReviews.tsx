@@ -76,13 +76,14 @@ export default function BookReviews({ details, onChanged }: { details: BookDetai
   };
 
   const reviews = details.reviews ?? [];
+  const total = details.reviews_count ?? reviews.length;
   const dateFormat = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-MA' : 'fr-FR', { dateStyle: 'medium' });
 
   return (
     <section className="mb-6">
       <div className="flex items-center justify-between mb-3">
         <h3 className="font-bold text-stone-900 text-sm">
-          {t('title')} <span className="text-stone-400 font-normal">({reviews.length})</span>
+          {t('title')} <span className="text-stone-400 font-normal">({total})</span>
         </h3>
         {reviews.length > 0 && (
           <div className="flex items-center gap-1.5 text-sm">

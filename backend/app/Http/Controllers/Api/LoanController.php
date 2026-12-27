@@ -46,7 +46,10 @@ class LoanController extends Controller
             'borrow_duration' => 'required|integer|min:1',
         ]);
 
-        $loan = $loans->emprunter($request->user()->id, $validated['book_id'], $validated['borrow_duration']);
+        // Le livre est réservé à partir d'aujourd'hui et doit être retiré au comptoir : sinon le prêt est annulé
+        // automatiquement après LIBRARY_PICKUP_GRACE_DAYS jours et l'exemplaire revient au stock. Avant, il était
+        // marqué « retiré » tout de suite : un compte pouvait bloquer des livres sans jamais venir.
+        $loan = $loans->emprunter($request->user()->id, $validated['book_id'], $validated['borrow_duration'], \Illuminate\Support\Carbon::parse(LoanService::aujourdhui()->toDateString()));
 
         return response()->json($loan->load('book'), 201);
     }

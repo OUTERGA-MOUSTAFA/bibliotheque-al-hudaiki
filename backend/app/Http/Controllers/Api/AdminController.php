@@ -41,10 +41,11 @@ class AdminController extends Controller
         if (is_string($request->input('q')) && trim($request->input('q')) !== '') {
             $q = mb_substr(trim($request->input('q')), 0, 100);
             $query->where(function ($w) use ($q) {
-                $w->whereLike('nom', "%{$q}%")
-                    ->orWhereLike('prenom', "%{$q}%")
-                    ->orWhereLike('email', "%{$q}%")
-                    ->orWhereLike('telephone', "%{$q}%");
+                $motif = \App\Support\Like::contient($q);
+                $w->whereLike('nom', $motif)
+                    ->orWhereLike('prenom', $motif)
+                    ->orWhereLike('email', $motif)
+                    ->orWhereLike('telephone', $motif);
             });
         }
 
