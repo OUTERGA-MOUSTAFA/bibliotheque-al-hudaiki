@@ -24,10 +24,11 @@ class UpdateUserProfileInformation implements UpdatesUserProfileInformation
             'name' => ['required', 'string', 'max:255'],
 
             'email' => [
+                'bail',
                 'required',
                 'string',
+                'max:254',
                 'email',
-                'max:255',
                 Rule::unique('users')->ignore($user->id),
             ],
         ])->validateWithBag('updateProfileInformation');

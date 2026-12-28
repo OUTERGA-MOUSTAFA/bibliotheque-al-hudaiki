@@ -291,4 +291,32 @@ class AttackScenariosTest extends TestCase
         $this->assertContains('books_titre_trgm', $index);
         $this->assertContains('users_email_trgm', $index);
     }
+
+    // ───────────── Advisory egulias/email-validator (28/12) : adresse géante = CPU bloqué ─────────────
+
+    public function test_une_adresse_email_geante_est_refusee_tout_de_suite_partout(): void
+    {
+        // Domaine Unicode très long : ce qui rendait la validation RFC quadratique
+        $geante = 'a@' . str_repeat('é', 20000) . '.ma';
+        $debut = microtime(true);
+
+        $this->postJson('/api/register', ['nom' => 'X', 'prenom' => 'Y', 'email' => $geante, 'password' => 'Motdepasse123', 'password_confirmation' => 'Motdepasse123'])
+            ->assertStatus(422)->assertJsonValidationErrors('email');
+        $this->postJson('/api/login', ['email' => $geante, 'password' => 'x'])->assertStatus(422)->assertJsonValidationErrors('email');
+        $this->postJson('/api/forgot-password', ['email' => $geante])->assertStatus(422)->assertJsonValidationErrors('email');
+        $this->postJson('/api/contact', ['nom' => 'X', 'email' => $geante, 'sujet' => 'S', 'message' => 'Bonjour'])
+            ->assertStatus(422)->assertJsonValidationErrors('email');
+
+        // Refusé par la longueur, avant la vérification coûteuse
+        $this->assertLessThan(2.0, microtime(true) - $debut);
+    }
+
+    public function test_une_adresse_de_254_caracteres_reste_acceptee(): void
+    {
+        $adresse = str_repeat('a', 64) . '@' . str_repeat('b', 63) . '.' . str_repeat('c', 63) . '.' . str_repeat('d', 58) . '.ma';
+        $this->assertSame(254, strlen($adresse));
+
+        $this->postJson('/api/login', ['email' => $adresse, 'password' => 'x'])
+            ->assertStatus(422)->assertJsonPath('errors.email.0', __('Les identifiants sont incorrects.'));
+    }
 }

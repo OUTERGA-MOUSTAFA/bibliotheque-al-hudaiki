@@ -25,10 +25,11 @@ class CreateNewUser implements CreatesNewUsers
         Validator::make($input, [
             'name' => ['required', 'string', 'max:255'],
             'email' => [
+                'bail',
                 'required',
                 'string',
+                'max:254',
                 'email',
-                'max:255',
                 Rule::unique(User::class),
             ],
             'password' => $this->passwordRules(),

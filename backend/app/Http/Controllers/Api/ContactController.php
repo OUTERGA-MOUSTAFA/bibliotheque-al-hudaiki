@@ -30,7 +30,7 @@ class ContactController extends Controller
         $validated = $request->validate([
             'nom' => 'required|string|max:255',
             // dns : refuse tout de suite un domaine qui ne peut pas recevoir d'e-mail (ex. @gmial.cm)
-            'email' => ['required', 'max:255', config('mail.verify_dns', true) ? 'email:rfc,dns' : 'email:rfc'],
+            'email' => ['bail', 'required', 'string', 'max:254', config('mail.verify_dns', true) ? 'email:rfc,dns' : 'email:rfc'],
             'sujet' => 'required|string|max:255',
             'message' => 'required|string|max:2000',
         ]);

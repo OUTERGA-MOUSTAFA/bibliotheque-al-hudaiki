@@ -43,7 +43,9 @@ class AuthController extends Controller
         $validated = $request->validate([
             'nom' => 'required|string|max:255',
             'prenom' => 'required|string|max:255',
-            'email' => 'required|email|unique:users,email',
+            // E-mail : « bail » + max:254 AVANT « email » partout : la vérification RFC (egulias) coûte cher sur une
+            // très longue adresse, une adresse trop longue est donc refusée tout de suite (RFC 5321 : 254 au plus)
+            'email' => 'bail|required|string|max:254|email|unique:users,email',
             'password' => ['required', 'string', 'confirmed', PasswordRule::defaults()],
             'date_naissance' => 'required|date|before:today',
             'adresse' => 'nullable|string|max:500',
@@ -84,7 +86,7 @@ class AuthController extends Controller
     public function login(Request $request)
     {
         $credentials = $request->validate([
-            'email' => 'required|email',
+            'email' => 'bail|required|string|max:254|email',
             'password' => 'required|string',
         ]);
 
@@ -190,7 +192,7 @@ class AuthController extends Controller
     public function forgotPassword(Request $request)
     {
         $validated = $request->validate([
-            'email' => 'required|email',
+            'email' => 'bail|required|string|max:254|email',
             'locale' => 'nullable|in:fr,ar',
         ]);
 
@@ -212,7 +214,7 @@ class AuthController extends Controller
     {
         $validated = $request->validate([
             'token' => 'required|string',
-            'email' => 'required|email',
+            'email' => 'bail|required|string|max:254|email',
             'password' => ['required', 'string', 'confirmed', PasswordRule::defaults()],
         ]);
 
@@ -319,7 +321,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'nom' => 'sometimes|required|string|max:255',
             'prenom' => 'sometimes|required|string|max:255',
-            'email' => ['sometimes', 'required', 'email', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['bail', 'sometimes', 'required', 'string', 'max:254', 'email', Rule::unique('users', 'email')->ignore($user->id)],
             'adresse' => 'nullable|string|max:500',
             'telephone' => 'sometimes|required|string|max:20',
             'etablissement' => 'nullable|string|max:255',
