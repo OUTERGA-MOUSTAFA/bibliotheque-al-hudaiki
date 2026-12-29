@@ -174,6 +174,39 @@ class AccountSecurityTest extends TestCase
         $this->postJson('/api/email/resend')->assertOk()->assertJsonPath('verified', true);
     }
 
+    public function test_changer_d_adresse_en_boucle_ne_fait_pas_partir_des_dizaines_d_e_mails(): void
+    {
+        $user = $this->lecteur(['email' => 'sara@example.com', 'email_verified_at' => now()]);
+        Sanctum::actingAs($user);
+
+        $this->putJson('/api/profile', ['email' => 'cible1@example.com', 'current_password' => 'BonMotDePasse1'])->assertOk();
+        $this->putJson('/api/profile', ['email' => 'cible2@example.com', 'current_password' => 'BonMotDePasse1'])->assertStatus(429);
+        Mail::assertSentCount(1);
+        // Le code en cours n'a pas été remplacé (ni ses essais remis à 5)
+        $this->getJson('/api/me')->assertJsonPath('pending_email', 'cible1@example.com');
+
+        $this->travel(61)->seconds();
+        $this->putJson('/api/profile', ['email' => 'cible2@example.com', 'current_password' => 'BonMotDePasse1'])->assertOk();
+        Mail::assertSentCount(2);
+    }
+
+    public function test_au_plus_huit_codes_par_jour_et_par_compte_quel_que_soit_le_chemin(): void
+    {
+        $user = $this->lecteur(['email' => 'sara@example.com', 'email_verified_at' => now()]);
+        Sanctum::actingAs($user);
+
+        for ($i = 1; $i <= 8; $i++) {
+            $this->putJson('/api/profile', ['email' => "cible{$i}@example.com", 'current_password' => 'BonMotDePasse1'])->assertOk();
+            $this->travel(61)->seconds();
+        }
+        $this->putJson('/api/profile', ['email' => 'cible9@example.com', 'current_password' => 'BonMotDePasse1'])->assertStatus(429);
+        $this->postJson('/api/email/resend')->assertStatus(429);
+        Mail::assertSentCount(8);
+
+        $this->travel(1)->days();
+        $this->postJson('/api/email/resend')->assertOk();
+    }
+
     // ───────────── Accès concurrents ─────────────
 
     public function test_annuler_une_demande_deja_approuvee_ne_l_ecrase_pas(): void

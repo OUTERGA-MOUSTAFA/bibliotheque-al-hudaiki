@@ -417,10 +417,7 @@ class AuthController extends Controller
         if (! $enCours && $user->email_verified_at) {
             return response()->json(['message' => __('Adresse e-mail confirmée.'), 'verified' => true]);
         }
-        if (($attente = $verification->attenteAvantRenvoi($user)) > 0) {
-            abort(429, __('Patientez :seconds secondes avant de demander un nouveau code.', ['seconds' => $attente]));
-        }
-
+        // Attente d'une minute et limite par jour : dans VerificationEmail::envoyer (429)
         $email = $enCours['email'] ?? $user->email;
         $but = $enCours['but'] ?? VerificationEmail::INSCRIPTION;
         if (! $verification->envoyer($user, $email, $but)) {

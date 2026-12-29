@@ -117,5 +117,6 @@
     "Trop de mots de passe incorrects. Réessayez dans :minutes minutes.": "كلمات سر خاطئة كثيرة. أعد المحاولة بعد :minutes دقيقة.",
     "Le mot de passe actuel est incorrect.": "كلمة السر الحالية غير صحيحة.",
     "Activez la double authentification dans votre compte pour accéder à l'administration.": "فعّل التحقق بخطوتين في حسابك للدخول إلى الإدارة.",
-    "Le stock de ce livre a changé pendant votre modification (:stock exemplaires maintenant). Vérifiez le nombre puis enregistrez de nouveau.": "تغيّر مخزون هذا الكتاب أثناء تعديلك (:stock نسخ الآن). تحقق من العدد ثم احفظ من جديد."
+    "Le stock de ce livre a changé pendant votre modification (:stock exemplaires maintenant). Vérifiez le nombre puis enregistrez de nouveau.": "تغيّر مخزون هذا الكتاب أثناء تعديلك (:stock نسخ الآن). تحقق من العدد ثم احفظ من جديد.",
+    "Trop de codes envoyés aujourd'hui. Réessayez demain.": "أُرسلت رموز كثيرة اليوم. أعد المحاولة غداً."
 }

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 
 // Preuve que l'adresse e-mail appartient bien au titulaire du compte : un code à 6 chiffres est envoyé
 //  - à l'inscription (l'adresse du compte n'est « vérifiée » qu'après le code) ;
@@ -17,12 +18,16 @@ use Illuminate\Support\Facades\Mail;
 // Sans cela, quelqu'un pouvait s'inscrire avec l'adresse d'un autre et récupérer (export Loi 09-08)
 // ou effacer les messages de contact envoyés par cette personne.
 //
-// Le code n'est jamais stocké en clair (hash), vaut 15 minutes, 5 essais au plus, un nouvel envoi par minute.
+// Le code n'est jamais stocké en clair (hash), vaut 15 minutes, 5 essais au plus.
+// Limites d'envoi PAR COMPTE, quel que soit le chemin (inscription, changement d'adresse, « renvoyer ») :
+// un e-mail par minute et 8 par 24 heures. Sinon, un compte pouvait faire partir un e-mail vers n'importe
+// quelle adresse à chaque PUT /profile (jusqu'à 120 par minute), et chaque envoi redonnait 5 essais.
 class VerificationEmail
 {
     public const CODE_VALIDE_MINUTES = 15;
     public const ESSAIS_MAX = 5;
     public const DELAI_RENVOI_SECONDES = 60;
+    public const ENVOIS_PAR_JOUR = 8;
 
     public const INSCRIPTION = 'inscription';
     public const CHANGEMENT = 'changement';
@@ -49,8 +54,20 @@ class VerificationEmail
     }
 
     // Envoie un nouveau code à $email. false si l'e-mail n'a pas pu partir.
+    // 429 (sans rien envoyer ni changer le code en cours) si le compte doit attendre.
     public function envoyer(User $user, string $email, string $but): bool
     {
+        $minute = "email-code-minute:{$user->id}";
+        $jour = "email-code-jour:{$user->id}";
+        if (RateLimiter::tooManyAttempts($minute, 1)) {
+            abort(429, __('Patientez :seconds secondes avant de demander un nouveau code.', ['seconds' => RateLimiter::availableIn($minute)]));
+        }
+        if (RateLimiter::tooManyAttempts($jour, self::ENVOIS_PAR_JOUR)) {
+            abort(429, __('Trop de codes envoyés aujourd\'hui. Réessayez demain.'));
+        }
+        RateLimiter::hit($minute, self::DELAI_RENVOI_SECONDES);
+        RateLimiter::hit($jour, 86400);
+
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         Cache::put(self::cle($user), [
             'email' => $email,
@@ -71,17 +88,6 @@ class VerificationEmail
             ]);
             return false;
         }
-    }
-
-    // Secondes à attendre avant de pouvoir redemander un code (0 = possible tout de suite)
-    public function attenteAvantRenvoi(User $user): int
-    {
-        $etat = Cache::get(self::cle($user));
-        if (! is_array($etat)) {
-            return 0;
-        }
-
-        return max(0, self::DELAI_RENVOI_SECONDES - (now()->getTimestamp() - (int) $etat['envoye_le']));
     }
 
     /**

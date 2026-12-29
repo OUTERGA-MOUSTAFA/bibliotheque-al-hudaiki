@@ -3,12 +3,14 @@
 namespace App\Services\Ai\Outils;
 
 use App\Models\AiAction;
+use App\Models\AiConversation;
 use App\Models\Book;
 use App\Models\Loan;
 use App\Models\LoanRequest;
 use App\Models\User;
 use App\Services\CatalogueService;
 use App\Services\LecteurService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -48,6 +50,16 @@ trait ExecutionDesActions
             return ['status' => 'not_done', 'reason' => 'This action is not allowed for this user.'];
         }
 
+        // Deux « oui » au même instant (double envoi, deux onglets) : la conversation est verrouillée et
+        // l'action retenue retirée AVANT d'être exécutée. La 2e requête attend le verrou, puis ne trouve
+        // plus rien à faire : le livre ou les exemplaires ne sont jamais ajoutés deux fois.
+        $p = $this->prendreProposition();
+        if (! $p) {
+            $this->actions[] = ['type' => 'action_not_done', 'reason' => null];
+
+            return ['status' => 'not_done', 'reason' => 'This action was already confirmed and done (or cancelled). Do not do it again.'];
+        }
+
         $d = $p['data'];
         try {
             $resultat = match ($p['action']) {
@@ -68,12 +80,16 @@ trait ExecutionDesActions
                 'restore_reader' => $this->executerRestaurationLecteur($d),
             };
         } catch (HttpExceptionInterface $e) {
+            $this->remettreProposition($p);
             return $this->pasFait($e->getMessage());
         } catch (ValidationException $e) {
+            $this->remettreProposition($p);
             return $this->pasFait(collect($e->errors())->flatten()->first());
+        } catch (\Throwable $e) {
+            $this->remettreProposition($p);
+            throw $e;
         }
 
-        $this->conversation->update(['proposition' => null]);
         AiAction::create(['user_id' => $this->user->id, 'action' => $p['action'], 'data' => $d, 'result' => $resultat]);
         $this->aExecute = true;
 
@@ -83,6 +99,35 @@ trait ExecutionDesActions
         }
 
         return ['status' => 'done', 'action' => $p['action']] + $resultat;
+    }
+
+    // Retire l'action retenue sous verrou (SELECT … FOR UPDATE sur la conversation) et la renvoie,
+    // ou null si une autre requête l'a déjà prise (ou si elle a expiré entre-temps)
+    private function prendreProposition(): ?array
+    {
+        return DB::transaction(function () {
+            $conversation = AiConversation::lockForUpdate()->find($this->conversation->id);
+            $p = $conversation ? $this->memoire->propositionValide($conversation) : null;
+            if ($p) {
+                $conversation->update(['proposition' => null]);
+            }
+            $this->conversation->setRawAttributes($conversation?->getAttributes() ?? $this->conversation->getAttributes(), true);
+
+            return $p;
+        });
+    }
+
+    // Échec (stock changé, demande déjà traitée…) : l'action redevient en attente, comme avant,
+    // sauf si une nouvelle proposition l'a remplacée entre-temps
+    private function remettreProposition(array $p): void
+    {
+        DB::transaction(function () use ($p) {
+            $conversation = AiConversation::lockForUpdate()->find($this->conversation->id);
+            if ($conversation && ! $conversation->proposition) {
+                $conversation->update(['proposition' => $p]);
+                $this->conversation->setRawAttributes($conversation->getAttributes(), true);
+            }
+        });
     }
 
     private function pasFait(string $raison): array

@@ -1323,6 +1323,27 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertStatus(429);
     }
 
+    public function test_deux_oui_au_meme_instant_n_ajoutent_les_exemplaires_qu_une_fois(): void
+    {
+        $book = Book::factory()->create(['titre' => 'Les Brumes du Sud', 'stock' => 2]);
+        $admin = $this->admin();
+        $conversation = \App\Models\AiConversation::create(['user_id' => $admin->id, 'proposition' => [
+            'action' => 'add_copies', 'data' => ['book_id' => $book->id, 'titre' => $book->titre, 'copies' => 3],
+            'resume' => 'add 3 copies', 'at' => now()->toIso8601String(),
+        ]]);
+        // Les deux requêtes ont chargé la conversation avant que l'une d'elles n'exécute l'action
+        $outils = fn() => new \App\Services\Ai\AgentTools($admin, true, app(\App\Services\Ai\BookRetriever::class), app(\App\Services\LoanService::class),
+            \App\Models\AiConversation::find($conversation->id), app(\App\Services\Ai\ConversationMemory::class), 'confirm_request');
+        [$premiere, $seconde] = [$outils(), $outils()];
+
+        $this->assertSame('done', $premiere->executerConfirmation()['status']);
+        $this->assertSame('not_done', $seconde->executerConfirmation()['status']);
+
+        $this->assertSame(5, $book->fresh()->stock);
+        $this->assertSame(1, \App\Models\AiAction::where('action', 'add_copies')->count());
+        $this->assertNull($conversation->fresh()->proposition);
+    }
+
     public function test_un_stock_change_entre_la_proposition_et_le_oui_n_est_pas_ecrase(): void
     {
         $book = Book::factory()->create(['titre' => 'Les Brumes du Sud', 'stock' => 5]);
