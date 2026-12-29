@@ -56,11 +56,7 @@ class LoanRequestController extends Controller
     public function cancel(Request $request, LoanRequest $loanRequest)
     {
         abort_if($loanRequest->user_id !== $request->user()->id, 404);
-        if ($loanRequest->statut !== LoanRequest::EN_ATTENTE) {
-            abort(422, __('Cette demande a déjà été traitée.'));
-        }
-
-        $loanRequest->update(['statut' => LoanRequest::ANNULEE]);
+        $this->loans->annulerDemande($loanRequest, $request->user());
 
         return response()->json(['message' => __('Demande annulée')]);
     }

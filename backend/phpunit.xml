@@ -21,6 +21,8 @@
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
+        <!-- Les tests de la 2FA obligatoire pour l'admin l'activent eux-mêmes (AccountSecurityTest) -->
+        <env name="ADMIN_REQUIRE_2FA" value="false"/>
         <env name="CACHE_STORE" value="array"/>
         <!--
             Les tests tournent sur PostgreSQL, sur une base DÉDIÉE "al_hudaiki_test"

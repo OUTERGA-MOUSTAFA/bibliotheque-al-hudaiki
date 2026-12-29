@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useTranslations } from 'next-intl';
 import { X, Edit, Archive, Trash2, Save, Loader2, RotateCcw, ImagePlus } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import { api, apiErrorMessage } from '@/lib/api';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -40,7 +41,7 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 // Un fichier ne peut pas partir en JSON : avec une nouvelle couverture, la requête devient
 // multipart. PHP ne lit pas le multipart d'un PUT, d'où POST + _method=PUT (convention Laravel).
-function toFormData(form: EditForm, image: File): FormData {
+function toFormData(form: EditForm & { stock_initial: number }, image: File): FormData {
     const data = new FormData();
     data.append('_method', 'PUT');
     Object.entries(form).forEach(([key, value]) => data.append(key, value == null ? '' : String(value)));
@@ -114,15 +115,22 @@ export default function BookDetailsModal({
             onClose();
         } catch (err) {
             toast.error(apiErrorMessage(err, fallbackError));
+            // 409 : le stock a changé pendant la modification (prêt, retour…) → on recharge les vrais chiffres
+            if (isAxiosError(err) && err.response?.status === 409) {
+                stopEditing();
+                onRefresh();
+                onClose();
+            }
         } finally {
             setLoading(false);
         }
     };
 
+    // stock_initial : le stock affiché à l'ouverture ; l'API refuse d'écraser un stock changé entre-temps
     const handleSave = () => form && run(
         () => imageFile
-            ? api.post(`/admin/books/${book.id}`, toFormData(form, imageFile), { headers: { 'Content-Type': 'multipart/form-data' } })
-            : api.put(`/admin/books/${book.id}`, form),
+            ? api.post(`/admin/books/${book.id}`, toFormData({ ...form, stock_initial: book.stock }, imageFile), { headers: { 'Content-Type': 'multipart/form-data' } })
+            : api.put(`/admin/books/${book.id}`, { ...form, stock_initial: book.stock }),
         t('book_updated'),
         t('save_error'),
     );

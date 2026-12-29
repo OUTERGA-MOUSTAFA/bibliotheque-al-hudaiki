@@ -103,5 +103,19 @@
     "Un autre lecteur attend ce livre : il ne peut pas être prolongé.": "قارئ آخر ينتظر هذا الكتاب: لا يمكن تمديد الإعارة.",
     "Un compte administrateur ne peut pas être archivé ici.": "لا يمكن أرشفة حساب مشرف من هنا.",
     "Ce compte est déjà archivé.": "هذا الحساب مؤرشف من قبل.",
-    "Ce compte est déjà actif.": "هذا الحساب مفعل من قبل."
+    "Ce compte est déjà actif.": "هذا الحساب مفعل من قبل.",
+    "Un code a été envoyé à :email. Votre adresse changera quand vous l'aurez saisi.": "أُرسل رمز إلى :email. سيتغير بريدك الإلكتروني بعد إدخاله.",
+    "Cette adresse e-mail est déjà utilisée par un autre compte.": "هذا البريد الإلكتروني مستعمل في حساب آخر.",
+    "Adresse e-mail confirmée.": "تم تأكيد البريد الإلكتروني.",
+    "Patientez :seconds secondes avant de demander un nouveau code.": "انتظر :seconds ثانية قبل طلب رمز جديد.",
+    "Vous pourrez noter ce livre après l'avoir retiré à la bibliothèque.": "يمكنك تقييم هذا الكتاب بعد استلامه من المكتبة.",
+    "La double authentification est obligatoire pour un compte administrateur.": "التحقق بخطوتين إجباري لحساب المدير.",
+    "Votre code de confirmation : :code": "رمز التأكيد الخاص بك: :code",
+    "Pour utiliser cette nouvelle adresse sur votre compte de la bibliothèque, saisissez ce code :": "لاستعمال هذا البريد الجديد في حسابك بالمكتبة، أدخل هذا الرمز:",
+    "Pour confirmer l'adresse e-mail de votre compte de la bibliothèque, saisissez ce code :": "لتأكيد البريد الإلكتروني لحسابك بالمكتبة، أدخل هذا الرمز:",
+    "Si vous n'avez rien demandé, ignorez cet e-mail : rien ne changera.": "إذا لم تطلب شيئاً، تجاهل هذه الرسالة: لن يتغير شيء.",
+    "Trop de mots de passe incorrects. Réessayez dans :minutes minutes.": "كلمات سر خاطئة كثيرة. أعد المحاولة بعد :minutes دقيقة.",
+    "Le mot de passe actuel est incorrect.": "كلمة السر الحالية غير صحيحة.",
+    "Activez la double authentification dans votre compte pour accéder à l'administration.": "فعّل التحقق بخطوتين في حسابك للدخول إلى الإدارة.",
+    "Le stock de ce livre a changé pendant votre modification (:stock exemplaires maintenant). Vérifiez le nombre puis enregistrez de nouveau.": "تغيّر مخزون هذا الكتاب أثناء تعديلك (:stock نسخ الآن). تحقق من العدد ثم احفظ من جديد."
 }

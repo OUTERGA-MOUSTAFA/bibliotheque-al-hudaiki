@@ -17,6 +17,8 @@ export interface AuthUser {
   nom: string;
   prenom: string;
   email: string;
+  // null : adresse pas encore confirmée par le code reçu par e-mail
+  email_verified_at?: string | null;
   statut: string;
   date_naissance?: string; // 👈 KHASS TKON HNA
   photo?: UserPhoto | null;

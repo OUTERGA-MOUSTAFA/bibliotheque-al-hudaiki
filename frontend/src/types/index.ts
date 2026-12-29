@@ -46,7 +46,9 @@ export interface Review {
   note: number;
   commentaire?: string;
   created_at: string;
-  user: { nom: string; prenom: string; photo?: UserPhoto | null };
+  user_id?: number;
+  // Public : prénom et initiale du nom (« B. »), avatar dessiné seulement (jamais une photo envoyée)
+  user: { nom: string; prenom: string; photo?: UserPhoto | null } | null;
 }
 
 export interface Sponsor {

@@ -52,6 +52,25 @@ class User extends Authenticatable implements HasLocalePreference
                 $user->name = trim(($user->prenom ?? '') . ' ' . ($user->nom ?? ''));
             }
         });
+
+        // Compte supprimé (par le lecteur ou par l'admin) : la photo passe par son modèle, qui libère aussi
+        // l'image sur Cloudinary. La suppression en cascade de la base ne le faisait pas : l'image restait.
+        static::deleting(function (User $user) {
+            $user->photo()->first()?->delete();
+        });
+    }
+
+    // Un administrateur doit avoir activé la double authentification (ADMIN_REQUIRE_2FA, activé par défaut)
+    public function doubleAuthObligatoire(): bool
+    {
+        return (bool) config('auth.admin_requires_2fa', true) && $this->hasRole('admin');
+    }
+
+    // Peut utiliser l'administration (pages admin et agent admin de l'assistant)
+    public function peutAdministrer(): bool
+    {
+        return $this->hasRole('admin')
+            && (! config('auth.admin_requires_2fa', true) || $this->hasEnabledTwoFactorAuthentication());
     }
 
     // public function getAgeAttribute(): int

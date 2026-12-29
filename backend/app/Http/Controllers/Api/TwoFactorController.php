@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\MotDePasseActuel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication;
@@ -29,9 +30,8 @@ class TwoFactorController extends Controller
 
     public function enable(Request $request, EnableTwoFactorAuthentication $enable)
     {
-        $request->validate(['password' => 'required|current_password:sanctum']);
-
         $user = $request->user();
+        MotDePasseActuel::verifier($user, $request->input('password'), 'password');
         $enable($user, true);
         $user->refresh();
 
@@ -57,9 +57,8 @@ class TwoFactorController extends Controller
 
     public function recoveryCodes(Request $request, GenerateNewRecoveryCodes $generate)
     {
-        $request->validate(['password' => 'required|current_password:sanctum']);
-
         $user = $request->user();
+        MotDePasseActuel::verifier($user, $request->input('password'), 'password');
         abort_unless($user->hasEnabledTwoFactorAuthentication(), 422, __("La double authentification n'est pas active."));
 
         $generate($user);
@@ -69,9 +68,15 @@ class TwoFactorController extends Controller
 
     public function disable(Request $request, DisableTwoFactorAuthentication $disable)
     {
-        $request->validate(['password' => 'required|current_password:sanctum']);
+        $user = $request->user();
+        MotDePasseActuel::verifier($user, $request->input('password'), 'password');
 
-        $disable($request->user());
+        // Compte administrateur : la double authentification est obligatoire (voir ExigerDoubleAuthAdmin)
+        if ($user->doubleAuthObligatoire()) {
+            abort(422, __('La double authentification est obligatoire pour un compte administrateur.'));
+        }
+
+        $disable($user);
 
         return response()->json(['enabled' => false]);
     }

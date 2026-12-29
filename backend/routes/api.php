@@ -46,6 +46,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
     Route::put('/profile', [AuthController::class, 'updateProfile']);
+    // Preuve que l'adresse e-mail est bien à lui : code reçu à l'inscription ou au changement d'adresse
+    Route::post('/email/verify', [AuthController::class, 'verifyEmail'])->middleware('throttle:contact-code');
+    Route::post('/email/resend', [AuthController::class, 'resendEmailCode'])->middleware('throttle:contact-code');
+    Route::delete('/email/pending', [AuthController::class, 'cancelEmailChange']);
     // Photo de profil : avatar du site, image envoyée (WebP), ou retour aux initiales
     Route::put('/profile/photo/avatar', [PhotoController::class, 'avatar'])->middleware('throttle:20,1');
     Route::post('/profile/photo', [PhotoController::class, 'upload'])->middleware('throttle:10,1');
@@ -86,7 +90,8 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 // Admin
-Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(function () {
+// Double authentification obligatoire pour l'admin (ExigerDoubleAuthAdmin, ADMIN_REQUIRE_2FA)
+Route::middleware(['auth:sanctum', 'role:admin', \App\Http\Middleware\ExigerDoubleAuthAdmin::class])->prefix('admin')->group(function () {
     Route::get('/dashboard', [AdminController::class, 'dashboard']);
 
     // Livres (la liste admin inclut les archivés, contrairement à /books public)

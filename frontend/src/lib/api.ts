@@ -27,6 +27,11 @@ api.interceptors.response.use(
     const url: string = error?.config?.url ?? '';
     const isAuthCall = url.includes('/login') || url.includes('/register');
 
+    // Admin sans double authentification (obligatoire) : la page admin affiche comment l'activer
+    if (status === 403 && error?.response?.data?.code === 'two_factor_required' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('hudaiki:2fa-requise'));
+    }
+
     if (status === 401 && !isAuthCall && typeof window !== 'undefined' && localStorage.getItem('auth_token')) {
       localStorage.removeItem('auth_token');
       localStorage.removeItem('auth_user');

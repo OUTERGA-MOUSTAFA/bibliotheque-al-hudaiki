@@ -341,6 +341,46 @@ class LoanService
         });
     }
 
+    // Le lecteur annule sa demande. Verrou sur la demande : si l'admin l'approuve au même instant, une seule
+    // des deux décisions passe. Avant, l'annulation pouvait écraser une approbation déjà enregistrée
+    // (demande « annulée » alors que le prêt existait et que le stock avait baissé).
+    public function annulerDemande(LoanRequest $demande, User $lecteur): LoanRequest
+    {
+        return DB::transaction(function () use ($demande, $lecteur) {
+            $demande = LoanRequest::lockForUpdate()->findOrFail($demande->id);
+            abort_if($demande->user_id !== $lecteur->id, 404);
+            if ($demande->statut !== LoanRequest::EN_ATTENTE) {
+                abort(422, __('Cette demande a déjà été traitée.'));
+            }
+            $demande->update(['statut' => LoanRequest::ANNULEE]);
+
+            return $demande;
+        });
+    }
+
+    // Prêt supprimé par l'admin (erreur de saisie) : l'exemplaire non rendu revient au stock.
+    // Verrou sur le prêt : deux suppressions simultanées (double clic) ne rendent qu'un exemplaire.
+    public function supprimerPret(Loan $loan): void
+    {
+        DB::transaction(function () use ($loan) {
+            $loan = Loan::lockForUpdate()->find($loan->id);
+            if (! $loan) {
+                return; // déjà supprimé par la première requête
+            }
+            if (! $loan->date_retour_reelle) {
+                $book = Book::withTrashed()->lockForUpdate()->find($loan->book_id);
+                if ($book) {
+                    $book->increment('stock');
+                    // Un livre archivé reste archivé
+                    if ($book->statut === 'emprunte') {
+                        $book->update(['statut' => 'disponible']);
+                    }
+                }
+            }
+            $loan->delete();
+        });
+    }
+
     public function refuser(LoanRequest $demande, User $admin, ?string $motif): LoanRequest
     {
         return DB::transaction(function () use ($demande, $admin, $motif) {

@@ -100,8 +100,10 @@ RUN echo 'sed -ri "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:${PORT:-80}>/" /etc/
 RUN echo 'php artisan optimize || { echo "optimize a échoué : démarrage sans cache"; php artisan optimize:clear; }' >> /usr/local/bin/start.sh
 RUN echo 'rm -f /var/www/html/public/storage' >> /usr/local/bin/start.sh
 RUN echo 'php artisan storage:link' >> /usr/local/bin/start.sh
-# Met la base Neon à jour (colonnes « lu », avis…). En cas d'échec, message dans les logs sans bloquer le site
-RUN echo 'php artisan migrate --force || echo "migrate a échoué : vérifiez les variables DB_* dans Railway"' >> /usr/local/bin/start.sh
+# Met la base Neon à jour. 3 essais (Neon peut mettre quelques secondes à se réveiller) ; si la mise à jour échoue
+# encore, le conteneur S'ARRÊTE (exit 1) : le nouveau code ne tourne jamais sur une base pas à jour (erreurs 500,
+# colonnes manquantes). L'hébergeur garde l'ancienne version ou affiche l'échec dans les logs du déploiement.
+RUN echo 'for essai in 1 2 3; do php artisan migrate --force && break; [ "$essai" = 3 ] && { echo "ERREUR : migrate a échoué 3 fois, démarrage annulé. Vérifiez les variables DB_* et les logs ci-dessus."; exit 1; }; echo "migrate : échec de la tentative $essai, nouvel essai dans 10 s"; sleep 10; done' >> /usr/local/bin/start.sh
 # Assistant IA : indexe en arrière-plan les livres nouveaux ou modifiés (sans clé Gemini : ne fait rien)
 # Les commandes artisan ci-dessus tournent en root : on rend storage/ à Apache (www-data),
 # sinon un dossier de cache créé par root bloque toutes les requêtes (erreur 500 « fopen … cache/data »)

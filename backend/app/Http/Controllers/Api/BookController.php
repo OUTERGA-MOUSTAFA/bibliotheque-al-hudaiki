@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Book;
+use App\Models\Review;
 use App\Support\Like;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Str;
 use App\Services\CatalogueService;
 use App\Services\ImageUploader;
 
@@ -80,11 +80,15 @@ class BookController extends Controller
         /** @var \App\Models\User|null $user */
         $user = auth('sanctum')->user();
 
+        // Son propre avis, même s'il n'est pas parmi les 30 derniers
+        $monAvis = $user ? ($book->reviews->firstWhere('user_id', $user->id) ?? $book->reviews()->with('user.photo')->where('user_id', $user->id)->first()) : null;
+
         return response()->json(array_merge($book->toArray(), [
+            // Auteurs des avis : prénom + initiale, avatar dessiné seulement (Review::pourLePublic)
+            'reviews' => $book->reviews->map(fn(Review $r) => $r->pourLePublic())->values(),
             'is_favorited' => $user ? $book->favorites()->where('user_id', $user->id)->exists() : false,
-            'can_review' => $user ? $user->loans()->where('book_id', $book->id)->exists() : false,
-            // Son propre avis, même s'il n'est pas parmi les 30 derniers
-            'my_review' => $user ? ($book->reviews->firstWhere('user_id', $user->id) ?? $book->reviews()->where('user_id', $user->id)->first()) : null,
+            'can_review' => $user ? Review::peutNoter($user, $book) : false,
+            'my_review' => $monAvis?->pourLePublic(),
         ]));
     }
 
@@ -101,38 +105,21 @@ class BookController extends Controller
         return response()->json($book->load('categorie'), 201);
     }
 
-    // PUT JSON, ou POST multipart avec _method=PUT pour changer l'image
-    public function update(Request $request, Book $book)
+    // PUT JSON, ou POST multipart avec _method=PUT pour changer l'image.
+    // Mêmes règles que l'assistant (CatalogueService). stock_initial : le stock affiché à l'ouverture du
+    // formulaire ; un stock changé entre-temps (prêt, retour…) n'est jamais écrasé sans le savoir (409).
+    public function update(Request $request, Book $book, CatalogueService $catalogue)
     {
-        $validated = $request->validate([
-            'titre' => 'sometimes|required|string|max:255',
-            'description' => 'nullable|string|max:555',
-            'resume' => 'nullable|string|max:1200',
-            'nombre_pages' => 'nullable|integer|min:1',
-            'langue' => 'sometimes|string|max:5',
-            'stock' => 'sometimes|integer|min:0',
-            'max_borrow_days' => 'sometimes|integer|min:1|max:365',
-            'age_restriction' => 'nullable|integer|min:0|max:120',
-            'categorie_id' => 'nullable|exists:categories,id',
-            'image' => self::REGLE_IMAGE,
-        ]);
+        $request->validate(['image' => self::REGLE_IMAGE, 'stock_initial' => 'nullable|integer|min:0']);
+        $donnees = $catalogue->validerModification($request->except(['image', 'stock_initial', '_method']));
 
-        if (isset($validated['titre']) && $validated['titre'] !== $book->titre) {
-            $validated['slug'] = $this->slugUnique($validated['titre'], $book->id);
+        $image = $request->hasFile('image') ? $this->uploadImage($request->file('image')) : null;
+        if ($image) {
+            $donnees['image'] = $image;
         }
 
-        if ($request->hasFile('image')) {
-            $validated['image'] = $this->uploadImage($request->file('image'));
-        } else {
-            unset($validated['image']);
-        }
-
-        // Le statut suit le stock (sauf si le livre est archivé)
-        if (isset($validated['stock']) && $book->statut !== 'archive') {
-            $validated['statut'] = $validated['stock'] > 0 ? 'disponible' : 'emprunte';
-        }
-
-        $this->enregistrerAvecImage($validated, fn() => $book->update($validated));
+        $book = $this->enregistrerAvecImage(['image' => $image],
+            fn() => $catalogue->modifierSansConflit($book->id, $donnees, $request->input('stock_initial')));
 
         return response()->json($book->load('categorie'));
     }
@@ -200,24 +187,6 @@ class BookController extends Controller
     private function perPage(Request $request): int
     {
         return min(max((int) ($request->per_page ?: 12), 1), 50);
-    }
-
-    private function slugUnique(string $titre, ?int $ignoreId = null): string
-    {
-        $base = Str::slug($titre) ?: 'livre';
-        $slug = $base;
-        $i = 2;
-
-        while (Book::withTrashed()
-            ->where('slug', $slug)
-            ->when($ignoreId, fn($q) => $q->where('id', '!=', $ignoreId))
-            ->exists()
-        ) {
-            $slug = "{$base}-{$i}";
-            $i++;
-        }
-
-        return $slug;
     }
 
     // Si l'enregistrement échoue après l'envoi de la nouvelle image, elle est effacée de Cloudinary

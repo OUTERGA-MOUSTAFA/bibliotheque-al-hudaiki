@@ -2,18 +2,17 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Models\Book;
 use App\Models\Loan;
 use App\Services\LoanService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\DB;
 
 class LoanController extends Controller
 {
     public function __construct(private LoanService $loans) {}
 
     // Mes emprunts (lecteur)
+    // Lecteur : ses prêts, par pages (20 par défaut) : un lecteur de longue date en a des centaines
     public function myLoans(Request $request)
     {
         $this->loans->expirerSiBesoin();
@@ -21,8 +20,8 @@ class LoanController extends Controller
             ->loans()
             ->with('book')
             ->latest()
-            ->get()
-            ->map(fn(Loan $loan) => [
+            ->paginate(self::parPage($request, 20))
+            ->through(fn(Loan $loan) => [
                 'id' => $loan->id,
                 'book' => $loan->book,
                 'date_pret' => $loan->date_pret?->toDateString(),
@@ -35,7 +34,12 @@ class LoanController extends Controller
                 'jours_retard' => $loan->date_retour_reelle ? null : $this->joursRetard($loan),
             ]);
 
-        return response()->json(['data' => $loans]);
+        return response()->json($loans);
+    }
+
+    private static function parPage(Request $request, int $defaut): int
+    {
+        return min(max((int) ($request->input('per_page') ?: $defaut), 1), 60);
     }
 
     // Emprunt par le lecteur connecté (règles et verrous : voir LoanService)
@@ -55,15 +59,26 @@ class LoanController extends Controller
     }
 
     // Admin : liste des prêts en cours (les livres « à retirer » d'abord, puis par date de retour)
-    public function index()
+    // Par pages (24 par défaut), avec recherche par lecteur ou par titre (?q=) :
+    // la liste n'est plus chargée en entier quand la bibliothèque a des milliers de prêts
+    public function index(Request $request)
     {
         $this->loans->expirerSiBesoin();
+        $recherche = is_string($request->input('q')) ? mb_substr(trim($request->input('q')), 0, 100) : '';
+
         $loans = Loan::with(['book', 'user.photo'])
             ->enCours()
+            ->when($recherche !== '', function ($q) use ($recherche) {
+                $motif = \App\Support\Like::contient($recherche);
+                $q->where(fn($w) => $w
+                    ->whereHas('user', fn($u) => $u->whereLike('nom', $motif)->orWhereLike('prenom', $motif)->orWhereLike('name', $motif))
+                    ->orWhereHas('book', fn($b) => $b->whereLike('titre', $motif)));
+            })
             ->orderByRaw('retire_at IS NOT NULL')
             ->orderBy('date_retour_prevue')
-            ->get()
-            ->map(fn(Loan $l) => [
+            ->orderBy('id')
+            ->paginate(self::parPage($request, 24))
+            ->through(fn(Loan $l) => [
                 'id' => $l->id,
                 'lecteur' => $l->user ? [
                     'id' => $l->user->id,
@@ -85,7 +100,7 @@ class LoanController extends Controller
                 'jours_retard' => $this->joursRetard($l),
             ]);
 
-        return response()->json(['data' => $loans]);
+        return response()->json($loans);
     }
 
     // Admin : le lecteur est venu chercher le livre réservé
@@ -108,26 +123,10 @@ class LoanController extends Controller
     // Admin : supprimer un prêt (erreur de saisie). Rend le stock si le livre n'était pas rendu.
     public function destroy(Loan $loan)
     {
-        DB::transaction(function () use ($loan) {
-            if (!$loan->date_retour_reelle) {
-                $this->rendreAuStock($loan);
-            }
-            $loan->delete();
-        });
+        // Verrou sur le prêt (LoanService) : un double clic ne remet pas deux exemplaires en stock
+        $this->loans->supprimerPret($loan);
 
         return response()->noContent();
-    }
-
-    private function rendreAuStock(Loan $loan): void
-    {
-        $book = Book::withTrashed()->lockForUpdate()->find($loan->book_id);
-        if (!$book) return;
-
-        $book->increment('stock');
-        // Un livre archivé reste archivé même après le retour
-        if ($book->statut === 'emprunte') {
-            $book->update(['statut' => 'disponible']);
-        }
     }
 
     private function joursRetard(Loan $loan): int

@@ -302,7 +302,9 @@
     "cancel_error": "Impossible d’annuler la demande.",
     "pickup_planned": "Retrait prévu le {date}",
     "to_pick_up_on": "À retirer à la bibliothèque le {date}",
-    "request_expired": "Expirée"
+    "request_expired": "Expirée",
+    "load_more": "Voir plus",
+    "load_more_error": "Impossible de charger la suite"
   },
   "admin": {
     "dashboard": "Tableau de bord",
@@ -539,7 +541,9 @@
         "succes_sans_action": "Succès inventé"
       }
     },
-    "new_badge": "Nouveau"
+    "new_badge": "Nouveau",
+    "search_loans": "Lecteur ou titre…",
+    "no_loans_found": "Aucun emprunt trouvé"
   },
   "footer": {
     "rights": "Tous droits réservés",
@@ -592,7 +596,7 @@
     "comment_placeholder": "Qu’avez-vous pensé de ce livre ? (facultatif)",
     "update": "Modifier mon avis",
     "publish": "Publier",
-    "borrow_first": "Empruntez ce livre pour pouvoir le noter.",
+    "borrow_first": "Vous pourrez noter ce livre après l’avoir retiré à la bibliothèque.",
     "none": "Aucun avis pour le moment.",
     "anonymous": "Lecteur",
     "delete": "Supprimer l’avis",
@@ -856,5 +860,24 @@
       "pick_nombre_pages": "pages n°{n}",
       "separator": ", "
     }
+  },
+  "email_check": {
+    "title": "Confirmez votre adresse e-mail",
+    "title_change": "Confirmez votre nouvelle adresse",
+    "text": "Nous avons envoyé un code à 6 chiffres à {email}. Saisissez-le ici.",
+    "text_change": "Nous avons envoyé un code à {email}. Votre adresse changera quand vous l’aurez saisi ; d’ici là, l’ancienne reste active.",
+    "code_label": "Code reçu par e-mail",
+    "confirm": "Confirmer",
+    "resend": "Renvoyer le code",
+    "cancel_change": "Garder mon ancienne adresse",
+    "why": "Cela prouve que l’adresse est bien la vôtre : vos messages et vos données restent protégés.",
+    "done": "Adresse e-mail confirmée.",
+    "resent": "Nouveau code envoyé à {email}.",
+    "error": "Une erreur est survenue. Réessayez."
+  },
+  "admin_2fa": {
+    "title": "Activez la double authentification",
+    "text": "Pour protéger la bibliothèque, un compte administrateur doit utiliser la double authentification (application Google Authenticator, Authy…). Activez-la dans vos paramètres, puis revenez ici.",
+    "cta": "Activer la double authentification"
   }
 }

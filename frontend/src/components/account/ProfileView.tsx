@@ -6,6 +6,7 @@ import { Heart, BookMarked, Settings, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslations } from 'next-intl'; // 👈 Zidna hada
 import UserAvatar from '@/components/account/UserAvatar';
+import EmailVerification from '@/components/account/EmailVerification';
 
 export default function ProfileView() {
   const { user, logout } = useAuth();
@@ -15,6 +16,8 @@ export default function ProfileView() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12">
+      {/* Adresse e-mail pas encore confirmée (nouveau compte) ou nouvelle adresse en attente */}
+      <EmailVerification />
       {/* Header */}
       <div className="bg-white rounded-2xl shadow-soft border border-stone-200 p-8 mb-8">
         <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -63,4 +66,4 @@ export default function ProfileView() {
       </div>
     </div>
   );
-}
+}

@@ -87,7 +87,7 @@ export default function TwoFactorSettings() {
   };
 
   return (
-    <section className="bg-white rounded-2xl shadow-soft border border-stone-200 p-6">
+    <section id="double-authentification" className="bg-white rounded-2xl shadow-soft border border-stone-200 p-6 scroll-mt-24">
       <div className="flex items-start gap-4 mb-4">
         <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${step === 'on' ? 'bg-brand-50 text-brand-600' : 'bg-stone-100 text-stone-500'}`}>
           {step === 'on' ? <ShieldCheck size={22} /> : <ShieldOff size={22} />}

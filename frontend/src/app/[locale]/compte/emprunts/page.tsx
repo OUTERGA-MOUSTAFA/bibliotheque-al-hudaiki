@@ -28,13 +28,34 @@ export default function MyLoansPage() {
   const [loading, setLoading] = useState(true);
   // Demandes faites via l'assistant IA (en attente de l'admin, ou décidées récemment)
   const [requests, setRequests] = useState<LoanRequest[]>([]);
+  // Prêts par pages de 20 (les plus récents d'abord) : « Voir plus » charge la suite
+  const [page, setPage] = useState(1);
+  const [lastPage, setLastPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      api.get('/my-loans').then(({ data }) => setLoans(data.data || [])),
+      api.get('/my-loans', { params: { page: 1 } }).then(({ data }) => {
+        setLoans(data.data || []);
+        setLastPage(data.last_page ?? 1);
+      }),
       api.get<{ data: LoanRequest[] }>('/my-loan-requests').then(({ data }) => setRequests(data.data || [])).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, []);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const { data } = await api.get('/my-loans', { params: { page: page + 1 } });
+      setLoans((all) => [...all, ...(data.data || []).filter((l: Loan) => !all.some((x) => x.id === l.id))]);
+      setPage(data.current_page ?? page + 1);
+      setLastPage(data.last_page ?? lastPage);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, t('load_more_error')));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const cancelRequest = async (id: number) => {
     if (!confirm(t('confirm_cancel_request'))) return;
@@ -136,6 +157,18 @@ export default function MyLoansPage() {
                 </div>
               );
             })}
+            {page < lastPage && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="inline-flex items-center gap-2 h-10 px-5 rounded-xl border border-stone-200 bg-white text-sm font-semibold text-stone-700 hover:border-brand-500 disabled:opacity-60"
+                >
+                  {loadingMore && <Loader2 size={14} className="animate-spin" />} {t('load_more')}
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="text-center py-16 text-stone-500">

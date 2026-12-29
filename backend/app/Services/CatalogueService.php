@@ -86,6 +86,29 @@ class CatalogueService
 
     // $origine : « manuel » (page « Livres ») ou « assistant » (après le « oui » de l'admin dans le chat).
     // L'événement LivreAjoute part après l'enregistrement (webhook, etc.).
+    // Modification d'un livre sous verrou, sans écraser un stock changé entre-temps.
+    // $stockInitial : le stock que l'admin avait sous les yeux en ouvrant le formulaire (ou au moment où
+    // l'assistant a préparé la modification). Pendant ce temps, un prêt, un retour ou un autre admin a pu
+    // changer le stock :
+    //  - l'admin n'a pas touché au stock (même valeur qu'au départ) → le stock actuel est gardé ;
+    //  - il l'a changé, mais le stock actuel n'est plus celui de départ → refus (409), il doit revoir le chiffre.
+    public function modifierSansConflit(int $bookId, array $donnees, mixed $stockInitial = null): Book
+    {
+        return DB::transaction(function () use ($bookId, $donnees, $stockInitial) {
+            $book = Book::lockForUpdate()->findOrFail($bookId);
+
+            if (array_key_exists('stock', $donnees) && is_numeric($stockInitial)) {
+                if ((int) $donnees['stock'] === (int) $stockInitial) {
+                    unset($donnees['stock']);
+                } elseif ((int) $book->stock !== (int) $stockInitial) {
+                    abort(409, __('Le stock de ce livre a changé pendant votre modification (:stock exemplaires maintenant). Vérifiez le nombre puis enregistrez de nouveau.', ['stock' => $book->stock]));
+                }
+            }
+
+            return $this->modifierLivre($book, $donnees);
+        });
+    }
+
     public function creerLivre(array $donnees, ?string $image = null, string $origine = 'manuel'): Book
     {
         $donnees['slug'] = self::slugLivre($donnees['titre']);

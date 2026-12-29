@@ -112,4 +112,10 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    | Double authentification obligatoire pour les administrateurs : sans elle, les pages et l'API admin
+    | répondent 403 (code « two_factor_required ») et l'assistant ne donne pas l'agent admin.
+    */
+    'admin_requires_2fa' => (bool) env('ADMIN_REQUIRE_2FA', true),
+
 ];

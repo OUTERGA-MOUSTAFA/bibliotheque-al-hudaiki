@@ -8,20 +8,34 @@ import { Loader2, CheckCircle, Trash2, Phone, PackageCheck, CalendarClock } from
 import UserAvatar from '@/components/account/UserAvatar';
 import { api, apiErrorMessage } from '@/lib/api';
 import { useApresActionAssistant } from '@/lib/libraryEvents';
-import type { AdminLoan } from '@/types';
+import type { AdminLoan, PaginatedResponse } from '@/types';
+import { AdminPagination, AdminSearch, useDebounced } from '@/components/admin/AdminPagination';
 
 export default function AdminLoansPage() {
   const t = useTranslations('admin');
   const locale = useLocale();
   const [loans, setLoans] = useState<AdminLoan[]>([]);
   const [loading, setLoading] = useState(true);
+  // Par pages (l'API n'envoie plus toute la liste), avec recherche par lecteur ou par titre
+  const [page, setPage] = useState(1);
+  const [lastPage, setLastPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim());
 
   const fetchLoans = useCallback(() => {
-    api.get<{ data: AdminLoan[] }>('/admin/loans')
-      .then(({ data }) => setLoans(data.data || []))
+    api.get<PaginatedResponse<AdminLoan>>('/admin/loans', { params: { page, per_page: 24, q: q || undefined } })
+      .then(({ data }) => {
+        setLoans(data.data || []);
+        setLastPage(data.last_page ?? 1);
+        setTotal(data.total ?? 0);
+      })
       .catch((err) => toast.error(apiErrorMessage(err, t('load_error'))))
       .finally(() => setLoading(false));
-  }, [t]);
+  }, [t, page, q]);
+
+  // Nouvelle recherche : retour à la 1re page
+  const changerRecherche = (v: string) => { setSearch(v); setPage(1); };
 
   useEffect(() => { fetchLoans(); }, [fetchLoans]);
   // Action faite par l'assistant dans le chat : la liste se met à jour toute seule
@@ -66,9 +80,12 @@ export default function AdminLoansPage() {
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-stone-900 mb-1">{t('active_loans')}</h1>
-        <p className="text-stone-500 text-sm">{t('loans_count', { count: loans.length })}</p>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-stone-900 mb-1">{t('active_loans')}</h1>
+          <p className="text-stone-500 text-sm">{t('loans_count', { count: total })}</p>
+        </div>
+        <AdminSearch value={search} onChange={changerRecherche} placeholder={t('search_loans')} />
       </div>
 
       {loans.length ? (
@@ -150,9 +167,11 @@ export default function AdminLoansPage() {
       ) : (
         <div className="text-center py-16 bg-white rounded-2xl border border-stone-200">
           <div className="text-6xl mb-3">📚</div>
-          <p className="text-stone-500">{t('no_active_loans')}</p>
+          <p className="text-stone-500">{q ? t('no_loans_found') : t('no_active_loans')}</p>
         </div>
       )}
+
+      <AdminPagination page={page} lastPage={lastPage} total={total} onChange={setPage} />
     </div>
   );
 }

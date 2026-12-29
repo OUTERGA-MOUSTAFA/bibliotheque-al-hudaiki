@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\ContactRequest;
 use App\Models\User;
+use App\Services\VerificationEmail;
+use App\Support\MotDePasseActuel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Cache;
@@ -80,7 +82,12 @@ class AuthController extends Controller
         $user = User::create($validated);
         $user->assignRole('lecteur');
 
-        return response()->json($this->sessionPayload($user), 201);
+        // L'adresse n'est pas encore prouvée : un code lui est envoyé. Si l'envoi échoue, le compte est quand
+        // même créé et le lecteur redemande un code depuis son espace.
+        $user->forceFill(['locale' => app()->getLocale()])->saveQuietly(); // langue de l'e-mail
+        $envoye = app(VerificationEmail::class)->envoyer($user, $user->email, VerificationEmail::INSCRIPTION);
+
+        return response()->json($this->sessionPayload($user) + ['email_code_sent' => $envoye], 201);
     }
 
     public function login(Request $request)
@@ -257,6 +264,9 @@ class AuthController extends Controller
             'user' => $user->load('photo'),
             'roles' => $user->getRoleNames(),
             'two_factor_enabled' => $user->hasEnabledTwoFactorAuthentication(),
+            'pending_email' => app(VerificationEmail::class)->emailEnAttente($user),
+            // Admin qui doit encore activer la 2FA : le frontend lui montre comment faire au lieu des pages admin
+            'admin_two_factor_required' => $user->doubleAuthObligatoire() && ! $user->hasEnabledTwoFactorAuthentication(),
         ]);
     }
 
@@ -281,7 +291,11 @@ class AuthController extends Controller
             'favoris' => $user->favorites()->with('book:id,titre')->get()->pluck('book.titre')->filter()->values(),
             'avis' => $user->reviews()->with('book:id,titre')->get()
                 ->map(fn($r) => ['livre' => $r->book?->titre, 'note' => $r->note, 'commentaire' => $r->commentaire]),
-            'messages_contact' => ContactRequest::where('email', $user->email)->get(['sujet', 'message', 'created_at']),
+            // Messages envoyés depuis la page Contact avec cette adresse : seulement si elle est prouvée
+            // (code reçu), sinon on montrerait les messages d'une autre personne
+            'messages_contact' => $user->email_verified_at
+                ? ContactRequest::where('email', $user->email)->get(['sujet', 'message', 'created_at'])
+                : [],
             'photo_profil' => $user->photo()->first()?->only(['type', 'avatar', 'url']),
             'demandes_emprunt' => $user->loanRequests()->with('book:id,titre')->get()
                 ->map(fn($d) => ['livre' => $d->book?->titre, 'jours' => $d->borrow_days, 'statut' => $d->statut, 'date' => $d->created_at?->toIso8601String()]),
@@ -293,9 +307,8 @@ class AuthController extends Controller
     // Loi 09-08 — droit à l'effacement : suppression définitive du compte
     public function deleteAccount(Request $request)
     {
-        $request->validate(['password' => 'required|current_password:sanctum']);
-
         $user = $request->user();
+        MotDePasseActuel::verifier($user, $request->input('password'), 'password');
 
         if ($user->hasRole('admin')) {
             abort(422, __("Un compte administrateur ne peut pas être supprimé depuis cet écran."));
@@ -306,14 +319,16 @@ class AuthController extends Controller
         }
 
         $user->tokens()->delete();
-        ContactRequest::where('email', $user->email)->delete();
-        $user->photo()->first()?->delete(); // libère aussi l'image sur Cloudinary (la cascade SQL ne le ferait pas)
-        $user->delete(); // emprunts, favoris et avis supprimés en cascade
+        // Messages de contact : seulement ceux d'une adresse prouvée (sinon ceux d'une autre personne)
+        if ($user->email_verified_at) {
+            ContactRequest::where('email', $user->email)->delete();
+        }
+        $user->delete(); // photo (et son image Cloudinary : voir User::booted), emprunts, favoris et avis
 
         return response()->noContent();
     }
 
-    public function updateProfile(Request $request)
+    public function updateProfile(Request $request, VerificationEmail $verification)
     {
         $user = $request->user();
         $this->normaliserEmail($request);
@@ -325,18 +340,24 @@ class AuthController extends Controller
             'adresse' => 'nullable|string|max:500',
             'telephone' => 'sometimes|required|string|max:20',
             'etablissement' => 'nullable|string|max:255',
-            // Changer de mot de passe ou d'e-mail demande le mot de passe actuel : sinon, quelqu'un qui
-            // vole une session pourrait mettre son e-mail, puis « mot de passe oublié » → compte volé
-            'current_password' => [
-                Rule::requiredIf(fn () => $request->filled('password')
-                    || ($request->filled('email') && $request->input('email') !== $user->email)),
-                'nullable',
-                'current_password:sanctum',
-            ],
+            'current_password' => 'nullable|string',
             'password' => ['sometimes', 'string', 'confirmed', PasswordRule::defaults()],
         ]);
 
-        unset($validated['current_password']);
+        // Changer de mot de passe ou d'e-mail demande le mot de passe actuel : sinon, quelqu'un qui
+        // vole une session pourrait mettre son e-mail, puis « mot de passe oublié » → compte volé.
+        // 5 essais faux au plus (MotDePasseActuel), pas 120 par minute.
+        $nouvelEmail = isset($validated['email']) && $validated['email'] !== $user->email ? $validated['email'] : null;
+        if (isset($validated['password']) || $nouvelEmail) {
+            MotDePasseActuel::verifier($user, $validated['current_password'] ?? null);
+        }
+        unset($validated['current_password'], $validated['email']);
+
+        // Nouvelle adresse : elle ne remplace l'ancienne qu'après le code envoyé à cette nouvelle adresse
+        if ($nouvelEmail && ! $verification->envoyer($user, $nouvelEmail, VerificationEmail::CHANGEMENT)) {
+            abort(503, __("L'e-mail de vérification n'a pas pu être envoyé. Réessayez dans quelques minutes."));
+        }
+
         if (isset($validated['password'])) {
             $validated['password'] = Hash::make($validated['password']);
         }
@@ -350,13 +371,73 @@ class AuthController extends Controller
 
         // Nouveau mot de passe : les autres appareils connectés (peut-être un intrus) sont déconnectés
         if ($motDePasseChange) {
-            $user->tokens()->where('id', '!=', $user->currentAccessToken()->id)->delete();
+            // (un jeton sans identifiant, ex. en test, n'est pas en base : tous les autres sont fermés)
+            $courant = $user->currentAccessToken()?->getKey();
+            $user->tokens()->when(is_numeric($courant), fn($q) => $q->where('id', '!=', $courant))->delete();
+        }
+
+        return response()->json(array_filter([
+            'user' => $user->fresh('photo'),
+            'roles' => $user->getRoleNames(),
+            'pending_email' => $verification->emailEnAttente($user),
+            'message' => $nouvelEmail ? __('Un code a été envoyé à :email. Votre adresse changera quand vous l\'aurez saisi.', ['email' => $nouvelEmail]) : null,
+        ]));
+    }
+
+    // Code reçu par e-mail : confirme l'adresse du compte, ou la nouvelle adresse
+    public function verifyEmail(Request $request, VerificationEmail $verification)
+    {
+        $validated = $request->validate(['code' => 'required|digits:6']);
+        $user = $request->user();
+
+        $resultat = $verification->verifier($user, $validated['code']);
+        if ($resultat !== 'ok') {
+            $restants = $verification->essaisRestants($user);
+            throw ValidationException::withMessages(['code' => [match ($resultat) {
+                'aucun' => __('Ce code a expiré. Demandez-en un nouveau.'),
+                'trop_essais' => __('Trop de codes incorrects. Demandez un nouveau code.'),
+                'deja_pris' => __('Cette adresse e-mail est déjà utilisée par un autre compte.'),
+                default => trans_choice('Code incorrect. Il vous reste :count essai.|Code incorrect. Il vous reste :count essais.', $restants, ['count' => $restants]),
+            }]]);
         }
 
         return response()->json([
+            'message' => __('Adresse e-mail confirmée.'),
             'user' => $user->fresh('photo'),
             'roles' => $user->getRoleNames(),
         ]);
+    }
+
+    // Nouveau code : pour l'adresse en attente (changement), sinon pour l'adresse du compte non confirmée
+    public function resendEmailCode(Request $request, VerificationEmail $verification)
+    {
+        $user = $request->user();
+        $enCours = $verification->enCours($user);
+
+        if (! $enCours && $user->email_verified_at) {
+            return response()->json(['message' => __('Adresse e-mail confirmée.'), 'verified' => true]);
+        }
+        if (($attente = $verification->attenteAvantRenvoi($user)) > 0) {
+            abort(429, __('Patientez :seconds secondes avant de demander un nouveau code.', ['seconds' => $attente]));
+        }
+
+        $email = $enCours['email'] ?? $user->email;
+        $but = $enCours['but'] ?? VerificationEmail::INSCRIPTION;
+        if (! $verification->envoyer($user, $email, $but)) {
+            abort(503, __("L'e-mail de vérification n'a pas pu être envoyé. Réessayez dans quelques minutes."));
+        }
+
+        return response()->json(['message' => __('Un nouveau code vous a été envoyé.'), 'email' => $email]);
+    }
+
+    // Abandon du changement d'adresse en attente (l'ancienne reste)
+    public function cancelEmailChange(Request $request, VerificationEmail $verification)
+    {
+        if ($verification->emailEnAttente($request->user())) {
+            $verification->annuler($request->user());
+        }
+
+        return response()->json(['pending_email' => null]);
     }
 
     // Réponse commune après inscription / connexion réussie
@@ -368,7 +449,7 @@ class AuthController extends Controller
         }
 
         return [
-            'user' => $user->load('photo')->only(['id', 'nom', 'prenom', 'email', 'statut', 'date_naissance', 'telephone', 'adresse', 'etablissement', 'photo']),
+            'user' => $user->load('photo')->only(['id', 'nom', 'prenom', 'email', 'email_verified_at', 'statut', 'date_naissance', 'telephone', 'adresse', 'etablissement', 'photo']),
             'roles' => $user->getRoleNames(),
             'token' => $user->createToken('auth')->plainTextToken,
         ];

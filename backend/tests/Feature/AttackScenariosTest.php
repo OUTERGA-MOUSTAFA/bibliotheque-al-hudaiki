@@ -114,11 +114,14 @@ class AttackScenariosTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('current_password');
         $this->assertSame('victime@example.com', $user->fresh()->email);
 
-        // Le vrai propriétaire, lui, peut le faire
+        // Le vrai propriétaire, lui, peut le faire : la nouvelle adresse remplace l'ancienne après le code
+        // envoyé à cette nouvelle adresse (AccountSecurityTest)
+        \Illuminate\Support\Facades\Mail::fake();
         $this->withToken($token)->putJson('/api/profile', [
             'email' => 'nouvelle@example.com', 'current_password' => 'BonMotDePasse1',
-        ])->assertOk();
-        $this->assertSame('nouvelle@example.com', $user->fresh()->email);
+        ])->assertOk()->assertJsonPath('pending_email', 'nouvelle@example.com');
+        $this->assertSame('victime@example.com', $user->fresh()->email);
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\EmailCodeMail::class, fn($m) => $m->hasTo('nouvelle@example.com'));
     }
 
     public function test_changer_le_mot_de_passe_deconnecte_les_autres_appareils(): void

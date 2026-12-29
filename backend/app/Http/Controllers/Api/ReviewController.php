@@ -14,9 +14,9 @@ class ReviewController extends Controller
     {
         $user = $request->user();
 
-        // On ne note que ce qu'on a réellement emprunté
-        if (!$user->loans()->where('book_id', $book->id)->exists()) {
-            abort(403, __("Vous devez avoir emprunté ce livre pour le noter."));
+        // On ne note que ce qu'on a réellement eu : livre retiré au comptoir (une simple réservation ne suffit pas)
+        if (! Review::peutNoter($user, $book)) {
+            abort(403, __("Vous pourrez noter ce livre après l'avoir retiré à la bibliothèque."));
         }
 
         $validated = $request->validate([
@@ -31,7 +31,7 @@ class ReviewController extends Controller
 
         $this->recalculerNote($book);
 
-        return response()->json($review->load('user:id,nom,prenom', 'user.photo'), $review->wasRecentlyCreated ? 201 : 200);
+        return response()->json($review->load('user:id,nom,prenom', 'user.photo')->pourLePublic(), $review->wasRecentlyCreated ? 201 : 200);
     }
 
     // Supprimer un avis : son auteur ou un admin

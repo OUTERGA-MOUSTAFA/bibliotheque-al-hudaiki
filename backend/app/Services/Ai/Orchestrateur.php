@@ -66,7 +66,8 @@ class Orchestrateur
     // L'agent spécialisé qui répond : selon le rôle de l'utilisateur (jamais selon ce qu'il demande)
     public static function agentPour(User $user): Agent
     {
-        return $user->hasRole('admin') ? new AgentAdmin() : new AgentLecteur();
+        // Admin sans double authentification (si elle est obligatoire) : pas d'outils d'administration
+        return $user->peutAdministrer() ? new AgentAdmin() : new AgentLecteur();
     }
 
     /**

@@ -1323,6 +1323,22 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertStatus(429);
     }
 
+    public function test_un_stock_change_entre_la_proposition_et_le_oui_n_est_pas_ecrase(): void
+    {
+        $book = Book::factory()->create(['titre' => 'Les Brumes du Sud', 'stock' => 5]);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $this->analyses = [['intent' => 'admin_catalog'], ['intent' => 'confirm_request']];
+        $this->fakeGemini([self::appel('prepare_update_book', ['book_id' => $book->id, 'stock' => 8]), [['text' => 'Je confirme ?']], [['text' => 'Pas fait.']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Mets 8 exemplaires'])->assertOk();
+        $book->update(['stock' => 4]); // un prêt pendant que l'admin lit la proposition
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk()->assertJsonPath('actions.0.type', 'action_not_done');
+
+        $this->assertSame(4, $book->fresh()->stock);
+        $this->assertSame('not_done', $this->resultatConfirmation()['status']);
+    }
+
     // ───────────── Nouveautés et livre ajouté par l'assistant ─────────────
 
     public function test_un_livre_ajoute_par_l_assistant_declenche_l_evenement_avec_son_origine(): void

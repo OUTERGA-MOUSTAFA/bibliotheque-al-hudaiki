@@ -55,6 +55,12 @@ class Loan extends Model
         return $q->whereNull('date_retour_reelle');
     }
 
+    // Livre réellement retiré au comptoir (ou déjà rendu) : le lecteur l'a eu entre les mains
+    public function scopeRetire($q)
+    {
+        return $q->where(fn($w) => $w->whereNotNull('retire_at')->orWhereNotNull('date_retour_reelle'));
+    }
+
     // Prêt créé (exemplaire réservé) mais livre pas encore retiré à la bibliothèque
     public function scopeARetirer($q)
     {

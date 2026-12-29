@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import TwoFactorSettings from '@/components/account/TwoFactorSettings';
+import EmailVerification from '@/components/account/EmailVerification';
 import PhotoSettings from '@/components/account/PhotoSettings';
 
 const card = 'bg-white rounded-2xl shadow-soft border border-stone-200 p-6';
@@ -28,6 +29,8 @@ function ProfileForm() {
     etablissement: user?.etablissement ?? '',
   });
   const [saving, setSaving] = useState(false);
+  // Nouvelle adresse demandée : elle ne remplace l'ancienne qu'après le code envoyé à cette adresse
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   // Changer d'e-mail demande le mot de passe actuel (protection si quelqu'un a volé la session)
   const [currentPassword, setCurrentPassword] = useState('');
   const emailChange = form.email.trim().toLowerCase() !== (user?.email ?? '').toLowerCase();
@@ -39,7 +42,13 @@ function ProfileForm() {
       const { data } = await api.put('/profile', emailChange ? { ...form, current_password: currentPassword } : form);
       updateUser(data.user);
       setCurrentPassword('');
-      toast.success(t('saved'));
+      if (data.pending_email) {
+        setPendingEmail(data.pending_email);
+        setForm((f) => ({ ...f, email: data.user.email }));
+        toast.success(data.message ?? t('saved'));
+      } else {
+        toast.success(t('saved'));
+      }
     } catch (err) {
       toast.error(apiErrorMessage(err, t('error')));
     } finally {
@@ -55,6 +64,9 @@ function ProfileForm() {
   );
 
   return (
+    <>
+    {/* Hors du formulaire : la confirmation par code a son propre formulaire */}
+    <EmailVerification pendingEmail={pendingEmail} onDone={() => setPendingEmail(null)} />
     <form onSubmit={save} className={card}>
       <h2 className="font-bold text-stone-900 mb-4">{t('profile')}</h2>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
@@ -83,6 +95,7 @@ function ProfileForm() {
         {saving ? <Loader2 size={16} className="animate-spin" /> : t('save')}
       </Button>
     </form>
+    </>
   );
 }
 
