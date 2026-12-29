@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Loader2, Pencil, Trash2, Plus, Archive, RotateCcw, Tags } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -31,6 +32,8 @@ export default function AdminCategoriesPage() {
   }, [t]);
 
   useEffect(() => { fetchCategories(); }, [fetchCategories]);
+  // Action faite par l'assistant dans le chat : la liste se met à jour toute seule
+  useApresActionAssistant(fetchCategories, ['create_category', 'create_book', 'archive_book']);
 
   const openForm = (category: Category | null) => {
     setEditing(category);

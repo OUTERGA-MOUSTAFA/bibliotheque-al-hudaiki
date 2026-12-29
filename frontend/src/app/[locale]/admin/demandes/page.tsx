@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Check, Loader2, Phone, X } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import { formatDate } from '@/lib/format';
 import type { LoanRequest } from '@/types';
 
@@ -27,6 +28,8 @@ export default function AdminLoanRequestsPage() {
   }, [history, t]);
 
   useEffect(() => { fetchRequests(); }, [fetchRequests]);
+  // Action faite par l'assistant dans le chat : la liste se met à jour toute seule
+  useApresActionAssistant(fetchRequests, ['approve_request', 'reject_request', 'cancel_request']);
 
   const decide = async (id: number, action: 'approve' | 'reject') => {
     let body: { motif: string | null } | undefined;

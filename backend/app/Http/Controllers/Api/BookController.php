@@ -45,6 +45,23 @@ class BookController extends Controller
         return response()->json($this->filtrer($query, $request)->paginate($this->perPage($request)));
     }
 
+    // Public : combien de livres sont arrivés aujourd'hui, ces 7 jours, ces 30 jours (une seule requête)
+    public function nouveautes()
+    {
+        $colonnes = [];
+        $valeurs = [];
+        foreach (Book::PERIODES_NOUVEAUTES as $periode) {
+            $colonnes[] = "COUNT(*) FILTER (WHERE created_at >= ?) AS {$periode}";
+            $valeurs[] = Book::debutNouveautes($periode);
+        }
+        $ligne = Book::where('statut', '!=', 'archive')
+            ->where('created_at', '>=', Book::debutNouveautes('mois'))
+            ->selectRaw(implode(', ', $colonnes), $valeurs)
+            ->toBase()->first();
+
+        return response()->json(collect(Book::PERIODES_NOUVEAUTES)->mapWithKeys(fn($p) => [$p => (int) ($ligne->{$p} ?? 0)]));
+    }
+
     public function show(Book $book)
     {
         abort_if($book->statut === 'archive', 404);
@@ -160,6 +177,8 @@ class BookController extends Controller
         if ($langue = $this->texte($request, 'langue', 5)) $query->where('langue', $langue);
         if ($request->disponible === 'true') $query->where('stock', '>', 0);
         if ($request->disponible === 'false') $query->where('stock', '<=', 0);
+        // ?nouveau=jour|semaine|mois : livres ajoutés aujourd'hui, ces 7 jours, ces 30 jours
+        if (in_array($request->input('nouveau'), Book::PERIODES_NOUVEAUTES, true)) $query->nouveautes($request->input('nouveau'));
 
         match ($request->tri) {
             'populaire' => $query->orderByDesc('nb_emprunts'),

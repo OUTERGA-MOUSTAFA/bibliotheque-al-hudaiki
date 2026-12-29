@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { unstable_rethrow } from 'next/navigation';
 import type { Category, HeroData } from '@/types';
+import type { CompteNouveautes } from './nouveautes';
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api',
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -100,6 +101,18 @@ export async function fetchSponsors(locale = 'fr') {
     return [];
   }
 }
+// Nombre de livres arrivés aujourd'hui, ces 7 jours, ces 30 jours ; null si l'API ne répond pas
+export async function fetchNouveautes(locale = 'fr'): Promise<CompteNouveautes | null> {
+  try {
+    const res = await fetch(withLocale('/books-nouveautes', locale), { next: { revalidate: 60 } });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (error) {
+    unstable_rethrow(error);
+    return null;
+  }
+}
+
 // Bannière d'accueil : modèle choisi par l'admin + diapositives dans la langue de la page
 export async function fetchHero(locale = 'fr'): Promise<HeroData> {
   const vide: HeroData = { reglages: { modele: 'classique', defilement: 6, afficher_stats: true }, slides: [] };

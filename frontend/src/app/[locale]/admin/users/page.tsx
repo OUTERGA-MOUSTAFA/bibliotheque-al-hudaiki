@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Loader2, Archive, RotateCcw, Trash2, Mail, Phone, ShieldCheck } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import { useAuth } from '@/hooks/useAuth';
 import type { AdminUser, PaginatedResponse } from '@/types';
 import { AdminPagination, AdminSearch, useDebounced } from '@/components/admin/AdminPagination';
@@ -34,6 +35,8 @@ export default function AdminUsersPage() {
   }, [t, page, q, statut]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
+  // Action faite par l'assistant dans le chat : la liste se met à jour toute seule
+  useApresActionAssistant(fetchUsers, ['archive_reader', 'restore_reader']);
 
   const toggleArchive = async (u: AdminUser) => {
     const archived = u.statut === 'archive';

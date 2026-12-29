@@ -26,7 +26,13 @@
     "all": "الكل",
     "previous": "السابق",
     "next": "التالي",
-    "pagination": "الصفحات"
+    "pagination": "الصفحات",
+    "new_arrivals": "وصل حديثاً",
+    "new_arrivals_options": {
+      "jour": "وصلت اليوم",
+      "semaine": "آخر 7 أيام",
+      "mois": "آخر 30 يوماً"
+    }
   },
   "nav": {
     "home": "الرئيسية",
@@ -72,7 +78,16 @@
     "hero_next": "الصورة التالية",
     "search_label": "ابحث عن كتاب",
     "search_placeholder": "العنوان أو المؤلف",
-    "search_button": "ابحث"
+    "search_button": "ابحث",
+    "new_books_subtitle": "الكتب التي وصلت إلى المكتبة",
+    "new_books_see_all": "{count, plural, zero {لا جديد} one {عرض كتاب جديد واحد} two {عرض الكتابين الجديدين} few {عرض # كتب جديدة} many {عرض # كتاباً جديداً} other {عرض # كتاب جديد}}",
+    "new_books_empty": "لم يصل أي كتاب خلال هذه الفترة.",
+    "latest_books": "آخر الكتب المضافة",
+    "periods": {
+      "jour": "اليوم",
+      "semaine": "آخر 7 أيام",
+      "mois": "آخر 30 يوماً"
+    }
   },
   "book": {
     "available": "متوفر",
@@ -125,7 +140,8 @@
       "fr": "الفرنسية",
       "en": "الإنجليزية"
     },
-    "view": "عرض الكتاب"
+    "view": "عرض الكتاب",
+    "new_badge": "جديد"
   },
   "contact": {
     "title": "اتصل بنا",
@@ -522,7 +538,8 @@
         "emprunt_inexistant": "استعارة غير موجودة",
         "succes_sans_action": "نجاح مختلق"
       }
-    }
+    },
+    "new_badge": "جديد"
   },
   "footer": {
     "rights": "جميع الحقوق محفوظة",

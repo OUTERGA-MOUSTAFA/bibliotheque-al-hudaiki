@@ -6,6 +6,7 @@ import { usePathname, useRouter } from '@/navigation';
 import { useTranslations } from 'next-intl';
 import { X, SlidersHorizontal, Search } from 'lucide-react';
 import type { Category } from '@/types';
+import { PERIODES } from '@/lib/nouveautes';
 
 interface BookFiltersProps {
   categories?: Category[];
@@ -38,9 +39,10 @@ export default function BookFilters({ categories = [] }: BookFiltersProps) {
   const currentLang = params.get('langue') || 'all';
   const currentAvail = params.get('disponible') || 'all';
   const currentTri = params.get('tri') || 'recent';
+  const currentNew = params.get('nouveau') || 'all';
 
   const hasFilters =
-    currentCat !== 'all' || currentLang !== 'all' || currentAvail !== 'all' || currentTri !== 'recent' || params.has('q');
+    currentCat !== 'all' || currentLang !== 'all' || currentAvail !== 'all' || currentTri !== 'recent' || currentNew !== 'all' || params.has('q');
 
   return (
     <div className="bg-white rounded-2xl border border-stone-200 p-6">
@@ -95,6 +97,13 @@ export default function BookFilters({ categories = [] }: BookFiltersProps) {
           <RadioOption value="all" current={currentAvail} onChange={(v) => updateFilter('disponible', v)} label={t('availability_options.all')} />
           <RadioOption value="true" current={currentAvail} onChange={(v) => updateFilter('disponible', v)} label={t('availability_options.available')} dot="bg-brand-500" />
           <RadioOption value="false" current={currentAvail} onChange={(v) => updateFilter('disponible', v)} label={t('availability_options.borrowed')} dot="bg-coral-500" />
+        </FilterGroup>
+
+        <FilterGroup label={t('new_arrivals')}>
+          <RadioOption value="all" current={currentNew} onChange={(v) => updateFilter('nouveau', v)} label={t('all')} />
+          {PERIODES.map((p) => (
+            <RadioOption key={p} value={p} current={currentNew} onChange={(v) => updateFilter('nouveau', v)} label={t(`new_arrivals_options.${p}`)} />
+          ))}
         </FilterGroup>
 
         <FilterGroup label={t('sort')}>

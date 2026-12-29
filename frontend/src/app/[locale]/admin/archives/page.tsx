@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, apiErrorMessage } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import type { Book } from '@/types';
 import BookDetailsModal from '@/components/admin/BookDetailsModal';
 import { AdminPagination, AdminSearch, useDebounced } from '@/components/admin/AdminPagination';
@@ -34,6 +35,7 @@ export default function AdminArchivesPage() {
     }, [t, page, q]);
 
     useEffect(() => { fetchArchivedBooks(); }, [fetchArchivedBooks]);
+    useApresActionAssistant(fetchArchivedBooks, ['archive_book']);
 
     const handleRestore = async (id: number) => {
         if (!confirm(t('confirm_restore_book'))) return;

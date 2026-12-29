@@ -78,7 +78,8 @@ The current user is {$role}. Read the conversation and the LAST user message, th
 - only_available: true only if the user explicitly wants books that can be borrowed now.
 - book_title: the title of ONE specific book the user names in the LAST message (or clearly points to: "that book"
   → its title from the MEMORY), exactly as they wrote it. null for a topic, an author or a general search.
-- new_book: true only when an ADMIN wants to ADD a book that is new to the catalogue.
+- new_book: true only when an ADMIN wants to ADD a book that is new to the catalogue. Asking which books were
+  recently added ("new books this week") is search_books with new_book false.
 
 Examples (fictional):
 Conversation: (none) | Last: "بغيت شي رواية على الهجرة"
@@ -128,6 +129,12 @@ Conversation: (none) | Last: "شحال من كتاب عندنا وشحال من 
 
 Conversation: (none) | Last: "Vous avez Le Jardin des Brumes ?"
 {"intent":"book_details","language":"fr","search_query":"Le Jardin des Brumes","langue_livre":null,"only_available":false,"book_title":"Le Jardin des Brumes","new_book":false}
+
+Conversation: (none) | Last: "chno kteba jdad li tzadu had simana?"
+{"intent":"search_books","language":"ar","search_query":null,"langue_livre":null,"only_available":false,"book_title":null,"new_book":false}
+
+Conversation: (none) | Last: "Quels livres ont été ajoutés aujourd'hui ?" (admin)
+{"intent":"search_books","language":"fr","search_query":null,"langue_livre":null,"only_available":false,"book_title":null,"new_book":false}
 
 Conversation: (none) | Last: "chno n9ra? 3tini chi ktab bhal li 9rit"
 {"intent":"recommend_books","language":"ar","search_query":null,"langue_livre":null,"only_available":false,"book_title":null,"new_book":false}

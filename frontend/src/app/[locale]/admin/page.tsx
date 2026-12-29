@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { BookOpen, BookMarked, Users, AlertCircle, TrendingUp, Loader2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import type { DashboardData } from '@/types';
 
 const colorMap = {
@@ -19,12 +20,16 @@ export default function AdminDashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const charger = useCallback(() => {
     api.get<DashboardData>('/admin/dashboard')
       .then(({ data }) => setData(data))
       .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => { charger(); }, [charger]);
+  // Chiffres à jour après une action de l'assistant (livre ajouté, prêt rendu…)
+  useApresActionAssistant(charger);
 
   if (loading) return <div className="flex justify-center items-center h-64"><Loader2 className="animate-spin text-brand-600" size={32} /></div>;
   if (!data) return <div className="text-center py-12 text-stone-500">{t('load_error')}</div>;

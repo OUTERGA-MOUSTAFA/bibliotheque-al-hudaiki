@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import type { Book, Category } from '@/types';
 import BookDetailsModal from '@/components/admin/BookDetailsModal';
 import { AdminPagination, AdminSearch, useDebounced } from '@/components/admin/AdminPagination';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 
 const EMPTY_FORM = {
   titre: '',
@@ -66,6 +67,19 @@ export default function AdminBooksPage() {
     fetchCategories();
   }, [fetchBooks, fetchCategories]);
 
+  // La liste est triée du plus récent au plus ancien : un livre ajouté (ici ou par l'assistant) est en haut
+  // de la 1re page, sans recherche. Si on y est déjà, on recharge ; sinon on y retourne (et ça recharge).
+  const afficherLeNouveauLivre = () => {
+    if (page === 1 && search === '') fetchBooks();
+    else { setSearch(''); setPage(1); }
+  };
+
+  // Action de l'assistant dans le chat : la liste se met à jour sans recharger la page
+  useApresActionAssistant((actions) => {
+    if (actions.includes('create_book')) afficherLeNouveauLivre();
+    else fetchBooks();
+  }, ['create_book', 'add_copies', 'archive_book', 'set_cover', 'update_book', 'mark_picked_up', 'mark_returned', 'approve_request']);
+
   // Envoi multipart : la couverture part sur Cloudinary côté API
   const handleAddBook = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +105,7 @@ export default function AdminBooksPage() {
       setFormData(EMPTY_FORM);
       setImageFile(null);
       setLoading(true);
-      fetchBooks();
+      afficherLeNouveauLivre();
     } catch (err: unknown) {
       toast.error(apiErrorMessage(err, t('save_error')));
     } finally {
@@ -156,7 +170,12 @@ export default function AdminBooksPage() {
                         {book.image && <Image src={book.image} alt={book.titre} width={40} height={56} className="object-cover w-full h-full" />}
                       </div>
                       <div>
-                        <div className="font-semibold text-sm line-clamp-1">{book.titre}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm line-clamp-1">{book.titre}</span>
+                          {book.est_nouveau && (
+                            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-gold-100 text-gold-800">{t('new_badge')}</span>
+                          )}
+                        </div>
                         <div className="text-xs text-stone-500">{book.categorie?.nom || tBook('no_category')}</div>
                       </div>
                     </div>

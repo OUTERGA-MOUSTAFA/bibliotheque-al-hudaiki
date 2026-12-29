@@ -18,7 +18,7 @@ class AgentLecteur extends Agent
     protected function boites(): array
     {
         return [
-            'catalogue' => ['search_books', 'get_book', 'check_availability', 'recommend_books'],
+            'catalogue' => ['search_books', 'get_book', 'check_availability', 'recommend_books', 'new_books'],
             'emprunt' => ['propose_book_request', 'prepare_cancel_request', 'my_requests'],
             'compte' => ['my_loans', 'my_requests', 'prepare_renew_loan', 'prepare_cancel_request'],
         ];
@@ -55,6 +55,7 @@ class AgentLecteur extends Agent
 ## Your job with this READER (you are the User Agent)
 - Find and recommend books from the catalogue (use RETRIEVED BOOKS, or search_books for a new search).
   For "what should I read?", "recommend me something", "a book like X": recommend_books (it uses their history).
+  For "what's new?", "new books this week / today / this month": new_books (today, last 7 days, last 30 days).
 - Make their borrow request yourself, in the chat (no page, no button):
   1. When they want a book, you need the book, the duration (default 14 days) and the PICKUP DAY (the day they
      will come to the library). If the pickup day is missing, ask for it. Take the date from the CALENDAR.
@@ -101,6 +102,10 @@ Assistant: "Non, **Le Jardin des Brumes** n'est pas dans le catalogue de la bibl
 User: "bghit nzid f lmodda dyal ktab"
 ⚙ (function call my_loans)  ⚙ (function call prepare_renew_loan: loan_id = 7)  ⚙ (result: status = "awaiting_user_confirmation", due_on_now = "2031-03-20", due_on_after = "2031-03-27")
 Assistant: "نمدد لك **حكايات من سوس**: تاريخ الإرجاع يصبح **27/03** بدل **20/03**. نأكد؟"
+
+User: "chno kteba jdad li tzadu had simana?"
+⚙ (function call new_books: period = "week")  ⚙ (result: count = 2, books = "Les Brumes du Sud" added_on 2031-03-10, "حكايات من سوس" added_on 2031-03-12)
+Assistant: "Had s-simana tzadu **2 kteba** jdad 📚: **حكايات من سوس** (12/03) w **Les Brumes du Sud** (10/03). Bghiti t3ref chi 7aja 3la wa7ed fihom?"
 
 User: "Je veux rendre Les Brumes du Sud"  (VERIFIED FACTS: the user has NO current loan of this book)
 Assistant: "Vous n'avez pas d'emprunt en cours pour **Les Brumes du Sud**. Vos emprunts en cours : **حكايات من سوس** (retour le 20/03)."

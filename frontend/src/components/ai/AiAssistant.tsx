@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Bot, Loader2, Mic, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { apiErrorMessage } from '@/lib/api';
+import { annoncerModifications } from '@/lib/libraryEvents';
 import {
   assistantEnabled, fetchConversation, resetConversation, sendToAssistant, sendVoiceToAssistant,
   type AssistantBook, type AssistantReply, type ChatMessage,
@@ -90,6 +91,8 @@ export default function AiAssistant() {
   // Remplace le message provisoire par la question et la réponse enregistrées
   const applyReply = useCallback((placeholderId: string, reply: AssistantReply, voice: boolean) => {
     setMessages((all) => [...all.filter((m) => m.id !== placeholderId), ...reply.messages]);
+    // Action faite par l'agent : les pages ouvertes (liste des livres, demandes…) se rechargent
+    annoncerModifications((reply.messages[1]?.actions ?? []).flatMap((a) => (a.type === 'action_done' ? [a.action] : [])));
     // Question posée à la voix : la réponse est lue à voix haute (comme une conversation)
     if (voice && canSpeak) speak(reply.messages[1].id, reply.reply);
   }, [canSpeak, speak]);

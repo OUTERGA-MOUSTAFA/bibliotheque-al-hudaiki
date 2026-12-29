@@ -37,6 +37,8 @@ export interface Book {
   age_restriction?: number;
   created_at?: string;
   updated_at?: string;
+  // Arrivé ces 7 derniers jours (calculé par l'API)
+  est_nouveau?: boolean;
 }
 
 export interface Review {

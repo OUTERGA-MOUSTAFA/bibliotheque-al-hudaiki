@@ -12,10 +12,11 @@ type SearchParams = {
   langue?: string;
   disponible?: string;
   tri?: string;
+  nouveau?: string;
   page?: string;
 };
 
-const FILTER_KEYS = ['q', 'categorie', 'langue', 'disponible', 'tri'] as const;
+const FILTER_KEYS = ['q', 'categorie', 'langue', 'disponible', 'tri', 'nouveau'] as const;
 
 export default async function CataloguePage({
   params,

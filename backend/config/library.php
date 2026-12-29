@@ -15,6 +15,12 @@ return [
     'renew_days' => (int) env('LIBRARY_RENEW_DAYS', 7),
     'max_renewals' => (int) env('LIBRARY_MAX_RENEWALS', 1),
 
+    // Webhook « book.created » envoyé quand un livre est ajouté (page admin ou assistant). Vide = désactivé.
+    'book_webhook' => [
+        'url' => env('BOOK_WEBHOOK_URL', ''),
+        'secret' => env('BOOK_WEBHOOK_SECRET', ''),
+    ],
+
     // Jours de fermeture (anglais, séparés par des virgules), ex. « sunday » ou « friday,sunday »
     'closed_days' => array_values(array_filter(array_map(
         fn ($j) => strtolower(trim($j)),

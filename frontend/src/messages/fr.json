@@ -26,7 +26,13 @@
     "all": "Tous",
     "previous": "Précédent",
     "next": "Suivant",
-    "pagination": "Pages"
+    "pagination": "Pages",
+    "new_arrivals": "Nouveautés",
+    "new_arrivals_options": {
+      "jour": "Arrivés aujourd’hui",
+      "semaine": "7 derniers jours",
+      "mois": "30 derniers jours"
+    }
   },
   "nav": {
     "home": "Accueil",
@@ -72,7 +78,16 @@
     "hero_next": "Image suivante",
     "search_label": "Chercher un livre",
     "search_placeholder": "Titre ou auteur",
-    "search_button": "Chercher"
+    "search_button": "Chercher",
+    "new_books_subtitle": "Les livres arrivés à la bibliothèque",
+    "new_books_see_all": "Voir les {count, plural, one {# nouveauté} other {# nouveautés}}",
+    "new_books_empty": "Aucun livre arrivé pendant cette période.",
+    "latest_books": "Derniers livres ajoutés",
+    "periods": {
+      "jour": "Aujourd’hui",
+      "semaine": "7 derniers jours",
+      "mois": "30 derniers jours"
+    }
   },
   "book": {
     "available": "Disponible",
@@ -125,7 +140,8 @@
       "fr": "Français",
       "en": "Anglais"
     },
-    "view": "Voir le livre"
+    "view": "Voir le livre",
+    "new_badge": "Nouveau"
   },
   "contact": {
     "name": "Nom complet",
@@ -522,7 +538,8 @@
         "emprunt_inexistant": "Emprunt inexistant",
         "succes_sans_action": "Succès inventé"
       }
-    }
+    },
+    "new_badge": "Nouveau"
   },
   "footer": {
     "rights": "Tous droits réservés",

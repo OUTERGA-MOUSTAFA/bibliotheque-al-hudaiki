@@ -7,6 +7,7 @@ import Image from 'next/image';
 import { Loader2, CheckCircle, Trash2, Phone, PackageCheck, CalendarClock } from 'lucide-react';
 import UserAvatar from '@/components/account/UserAvatar';
 import { api, apiErrorMessage } from '@/lib/api';
+import { useApresActionAssistant } from '@/lib/libraryEvents';
 import type { AdminLoan } from '@/types';
 
 export default function AdminLoansPage() {
@@ -23,6 +24,8 @@ export default function AdminLoansPage() {
   }, [t]);
 
   useEffect(() => { fetchLoans(); }, [fetchLoans]);
+  // Action faite par l'assistant dans le chat : la liste se met à jour toute seule
+  useApresActionAssistant(fetchLoans, ['approve_request', 'mark_picked_up', 'renew_loan', 'mark_returned']);
 
   const returnBook = async (id: number) => {
     try {

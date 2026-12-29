@@ -1323,6 +1323,52 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertStatus(429);
     }
 
+    // ───────────── Nouveautés et livre ajouté par l'assistant ─────────────
+
+    public function test_un_livre_ajoute_par_l_assistant_declenche_l_evenement_avec_son_origine(): void
+    {
+        \Illuminate\Support\Facades\Event::fake([\App\Events\LivreAjoute::class]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_create_book', ['titre' => 'Mastering Linux Security', 'langue' => 'en', 'stock' => 6], 'admin_catalog']);
+
+        \Illuminate\Support\Facades\Event::assertDispatchedTimes(\App\Events\LivreAjoute::class, 1);
+        \Illuminate\Support\Facades\Event::assertDispatched(\App\Events\LivreAjoute::class,
+            fn($e) => $e->origine === 'assistant' && $e->book->titre === 'Mastering Linux Security');
+    }
+
+    public function test_le_lecteur_demande_les_nouveautes_de_la_semaine(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-29 12:00:00', 'UTC'));
+        $recent = Book::factory()->create(['titre' => 'Arrivé hier']);
+        $recent->forceFill(['created_at' => now()->subDay()])->saveQuietly();
+        $vieux = Book::factory()->create(['titre' => 'Arrivé il y a deux mois']);
+        $vieux->forceFill(['created_at' => now()->subDays(60)])->saveQuietly();
+        Sanctum::actingAs($this->lecteur());
+        $this->fakeGemini([self::appel('new_books', ['period' => 'week']), [['text' => 'Un livre est arrivé.']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'chno kteba jdad had simana?'])->assertOk()
+            ->assertJsonCount(1, 'books')->assertJsonPath('books.0.titre', 'Arrivé hier');
+
+        $resultat = $this->dernierResultat();
+        $this->assertSame([1, 'last 7 days', '2026-12-22'], [$resultat['count'], $resultat['period'], $resultat['since']]);
+        $this->assertSame('2026-12-28', $resultat['books'][0]['added_on']);
+    }
+
+    public function test_aucune_nouveaute_l_agent_recoit_le_dernier_ajout_reel(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-29 12:00:00', 'UTC'));
+        $vieux = Book::factory()->create(['titre' => 'Arrivé il y a deux mois']);
+        $vieux->forceFill(['created_at' => now()->subDays(60)])->saveQuietly();
+        Sanctum::actingAs($this->lecteur());
+        $this->fakeGemini([self::appel('new_books', ['period' => 'today']), [['text' => 'Rien aujourd\'hui.']]]);
+
+        $this->postJson('/api/assistant/chat', ['message' => 'Des nouveautés aujourd\'hui ?'])->assertOk()->assertJsonCount(0, 'books');
+
+        $resultat = $this->dernierResultat();
+        $this->assertSame(0, $resultat['count']);
+        $this->assertSame(['titre' => 'Arrivé il y a deux mois', 'added_on' => '2026-10-30'], $resultat['latest_added']);
+    }
+
     // ───────────── Infos d'un livre (Google Books, Open Library, IA) : human-in-the-loop ─────────────
 
     private function servicesDInfos(): void

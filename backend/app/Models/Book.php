@@ -65,6 +65,17 @@ class Book extends Model
         'age_restriction',
     ];
 
+    // « est_nouveau » : arrivé ces 7 derniers jours (badge « Nouveau » sur le site et dans l'admin),
+    // calculé par le serveur avec la même horloge que les filtres de nouveautés
+    protected $appends = ['est_nouveau'];
+
+    protected function estNouveau(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::get(
+            fn() => $this->created_at !== null && $this->created_at->greaterThanOrEqualTo(self::debutNouveautes('semaine'))
+        );
+    }
+
     protected $casts = [
         'themes' => 'array',
         'personnes' => 'array',
@@ -94,6 +105,29 @@ class Book extends Model
     public function loanRequests()
     {
         return $this->hasMany(LoanRequest::class);
+    }
+
+    // Nouveautés : « jour » = depuis minuit à Tafraout, « semaine » = 7 derniers jours, « mois » = 30 derniers jours
+    public const PERIODES_NOUVEAUTES = ['jour', 'semaine', 'mois'];
+
+    public static function debutNouveautes(string $periode): ?\Carbon\CarbonImmutable
+    {
+        $maintenant = \Carbon\CarbonImmutable::now(config('library.timezone', 'Africa/Casablanca'));
+
+        return match ($periode) {
+            'jour' => $maintenant->startOfDay()->utc(),
+            'semaine' => $maintenant->subDays(7)->utc(),
+            'mois' => $maintenant->subDays(30)->utc(),
+            default => null,
+        };
+    }
+
+    // Livres ajoutés pendant la période (une période inconnue ne filtre rien)
+    public function scopeNouveautes($q, string $periode)
+    {
+        $debut = self::debutNouveautes($periode);
+
+        return $debut ? $q->where('created_at', '>=', $debut) : $q;
     }
 
     public function scopeDisponible($q)

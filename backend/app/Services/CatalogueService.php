@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\LivreAjoute;
 use App\Models\Book;
 use App\Models\Category;
 use Illuminate\Support\Facades\DB;
@@ -83,14 +84,19 @@ class CatalogueService
         return $book->fresh();
     }
 
-    public function creerLivre(array $donnees, ?string $image = null): Book
+    // $origine : « manuel » (page « Livres ») ou « assistant » (après le « oui » de l'admin dans le chat).
+    // L'événement LivreAjoute part après l'enregistrement (webhook, etc.).
+    public function creerLivre(array $donnees, ?string $image = null, string $origine = 'manuel'): Book
     {
         $donnees['slug'] = self::slugLivre($donnees['titre']);
         $donnees['langue'] ??= 'ar';
         $donnees['statut'] = $donnees['stock'] > 0 ? 'disponible' : 'emprunte';
         $donnees['image'] = $image ?? Book::IMAGE_PAR_DEFAUT;
 
-        return Book::create($donnees);
+        $book = Book::create($donnees);
+        LivreAjoute::dispatch($book, in_array($origine, LivreAjoute::ORIGINES, true) ? $origine : 'manuel');
+
+        return $book;
     }
 
     // Nouveaux exemplaires reçus : le stock augmente, un livre « emprunté » redevient disponible

@@ -25,6 +25,7 @@ Route::post('/contact/resend', [ContactController::class, 'resend'])->middleware
 // Lectures publiques : cache HTTP court pour les visiteurs non connectés (App\Http\Middleware\CachePublic)
 Route::middleware(\App\Http\Middleware\CachePublic::class)->group(function () {
     Route::get('/books', [BookController::class, 'index']);
+    Route::get('/books-nouveautes', [BookController::class, 'nouveautes']);
     Route::get('/books/{book:slug}', [BookController::class, 'show']);
     Route::get('/categories', [CategoryController::class, 'index']);
     Route::get('/sponsors', [SponsorController::class, 'index']);

@@ -19,14 +19,14 @@ class AgentAdmin extends Agent
     protected function boites(): array
     {
         return [
-            'recherche' => ['search_books', 'get_book', 'check_availability'],
+            'recherche' => ['search_books', 'get_book', 'check_availability', 'new_books'],
             'catalogue' => ['list_categories', 'prepare_create_book', 'prepare_update_book', 'prepare_add_copies',
                 'prepare_archive_book', 'prepare_create_category', 'find_cover_images', 'prepare_set_cover',
                 'find_book_info', 'prepare_book_info'],
             'demandes' => ['list_pending_requests', 'check_request', 'prepare_approve_request', 'prepare_reject_request'],
             'prets' => ['list_loans', 'list_pickups', 'prepare_mark_picked_up', 'prepare_mark_returned'],
             'lecteurs' => ['find_reader', 'reader_details', 'prepare_archive_reader', 'prepare_restore_reader'],
-            'stats' => ['library_stats'],
+            'stats' => ['library_stats', 'new_books'],
         ];
     }
 
@@ -68,6 +68,7 @@ You DO the work in the chat; the admin only confirms. Never send them to a page 
   title, language, category, description, max days, age, pages or stock), prepare_add_copies,
   prepare_archive_book ("delete" = archive, restorable from Archives), prepare_create_category (give BOTH the
   French and the Arabic name: translate the missing one). Then confirm_action after their yes.
+- Recently added books (today, last 7 days, last 30 days): new_books.
 - Covers: find_cover_images shows numbered covers in the chat (Google Books, Open Library). When the admin picks
   a number, prepare_set_cover, then they confirm. After creating a book, offer to look for its cover.
 - Book info (human-in-the-loop): find_book_info fetches the description, full summary and pages from Google Books

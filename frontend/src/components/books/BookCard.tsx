@@ -53,10 +53,15 @@ export default function BookCard({ book }: { book: Book }) {
             {/* Reflet au survol */}
             <div aria-hidden className="absolute inset-0 bg-gradient-to-tr rtl:bg-gradient-to-tl from-transparent via-transparent to-white/25 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
 
-            {/* Disponibilité (point + texte pour les lecteurs d'écran) */}
-            <div className="absolute top-3 start-4" title={isAvailable ? t('available') : t('unavailable')}>
-              <span className={`w-3 h-3 block rounded-full ${isAvailable ? 'bg-brand-500' : 'bg-coral-500'} ring-2 ring-white shadow-sm`} />
-              <span className="sr-only">{isAvailable ? t('available') : t('unavailable')}</span>
+            {/* Disponibilité (point + texte pour les lecteurs d'écran) et badge « Nouveau » (arrivé ces 7 jours) */}
+            <div className="absolute top-3 start-4 flex items-center gap-1.5">
+              <span title={isAvailable ? t('available') : t('unavailable')}>
+                <span className={`w-3 h-3 block rounded-full ${isAvailable ? 'bg-brand-500' : 'bg-coral-500'} ring-2 ring-white shadow-sm`} />
+                <span className="sr-only">{isAvailable ? t('available') : t('unavailable')}</span>
+              </span>
+              {book.est_nouveau && (
+                <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-night shadow-sm">{t('new_badge')}</span>
+              )}
             </div>
 
             {book.nb_favoris > 0 && (

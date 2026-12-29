@@ -130,6 +130,10 @@ class AgentTools
             $this->outil('check_availability', 'Current stock of a book (copies available now).', [
                 'book_id' => ['type' => 'INTEGER'],
             ], ['book_id']),
+            $this->outil('new_books', 'Books recently added to the catalogue (newest first): added today, in the last 7 days or in the last 30 days.', [
+                'period' => ['type' => 'STRING', 'enum' => ['today', 'week', 'month'], 'description' => 'today, week = last 7 days, month = last 30 days (default week)'],
+                'langue' => ['type' => 'STRING', 'enum' => ['ar', 'fr', 'en']],
+            ]),
             $this->outil('navigate', 'Show a button that opens a page of the website for the user.', [
                 'page' => ['type' => 'STRING', 'enum' => array_keys($this->pages())],
                 'search' => ['type' => 'STRING', 'description' => 'Optional search text, only for the catalogue page'],
@@ -287,6 +291,7 @@ class AgentTools
         try {
             return match ($nom) {
                 'search_books' => $this->searchBooks($args),
+                'new_books' => $this->newBooks($args['period'] ?? null, $args['langue'] ?? null),
                 'get_book' => $this->getBook((int) ($args['book_id'] ?? 0)),
                 'check_availability' => $this->checkAvailability((int) ($args['book_id'] ?? 0)),
                 'navigate' => $this->navigate((string) ($args['page'] ?? ''), $args['search'] ?? null),
@@ -490,6 +495,38 @@ class AgentTools
 
     // Recommandations : un souhait décrit → recherche par le sens ; sinon les goûts (prêts, favoris).
     // Les livres déjà lus sont écartés, ceux disponibles passent en premier.
+    // Nouveautés : les mêmes périodes que la page d'accueil (Book::nouveautes). Si rien n'est arrivé,
+    // le dernier livre ajouté est donné avec sa date : l'agent ne peut pas inventer de nouveauté.
+    private function newBooks(mixed $periode, mixed $langue): array
+    {
+        $periode = ['today' => 'jour', 'week' => 'semaine', 'month' => 'mois'][$periode] ?? 'semaine';
+        $langue = in_array($langue, ['ar', 'fr', 'en'], true) ? $langue : null;
+        $fuseau = config('library.timezone', 'Africa/Casablanca');
+
+        $requete = Book::with('categorie')->where('statut', '!=', 'archive')
+            ->nouveautes($periode)
+            ->when($langue, fn($q) => $q->where('langue', $langue));
+        $total = (clone $requete)->count();
+        $livres = $requete->latest()->limit(8)->get();
+        $this->afficherLivres($livres->all());
+
+        $resultat = [
+            'period' => ['jour' => 'today', 'semaine' => 'last 7 days', 'mois' => 'last 30 days'][$periode],
+            'since' => Book::debutNouveautes($periode)->setTimezone($fuseau)->toDateString(),
+            'count' => $total,
+            'books' => $livres->map(fn(Book $b) => self::resumeLivre($b) + [
+                'added_on' => $b->created_at?->setTimezone($fuseau)->toDateString(),
+            ])->all(),
+        ];
+        if ($total === 0) {
+            $dernier = Book::where('statut', '!=', 'archive')->when($langue, fn($q) => $q->where('langue', $langue))->latest()->first();
+            $resultat['note'] = 'No book was added in this period. Say so.';
+            $resultat['latest_added'] = $dernier ? ['titre' => $dernier->titre, 'added_on' => $dernier->created_at?->setTimezone($fuseau)->toDateString()] : null;
+        }
+
+        return $resultat;
+    }
+
     private function recommend(mixed $base, mixed $langue): array
     {
         $langue = in_array($langue, ['ar', 'fr', 'en'], true) ? $langue : null;
@@ -1148,7 +1185,7 @@ class AgentTools
     private function executerCreationLivre(array $d): array
     {
         $catalogue = app(CatalogueService::class);
-        $book = $catalogue->creerLivre($catalogue->validerLivre($d))->load('categorie');
+        $book = $catalogue->creerLivre($catalogue->validerLivre($d), origine: 'assistant')->load('categorie');
         $this->afficherLivres([$book]);
 
         return ['book_id' => $book->id, 'titre' => $book->titre, 'stock' => (int) $book->stock];
