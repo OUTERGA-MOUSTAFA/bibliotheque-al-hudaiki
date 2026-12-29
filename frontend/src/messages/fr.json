@@ -95,7 +95,9 @@
     "fan_title2": "Réservez en ligne, retirez à la bibliothèque",
     "fan_text2": "Choisissez un livre, l’équipe le met de côté pour vous, et vous passez le chercher quand il est prêt.",
     "fan_cta2": "Choisir un livre",
-    "fan_tag_new": "Nouveau"
+    "fan_tag_new": "Nouveau",
+    "fan_pause": "Mettre l’animation en pause",
+    "fan_play": "Relancer l’animation"
   },
   "book": {
     "available": "Disponible",
