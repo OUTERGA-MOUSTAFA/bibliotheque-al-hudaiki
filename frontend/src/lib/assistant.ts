@@ -26,6 +26,7 @@ export type AssistantAction =
   | { type: 'book_not_found'; query: string; suggestions: string[] }
   // Couvertures trouvées par l'agent (Google Books, Open Library) : l'admin en choisit une par son numéro
   | { type: 'cover_choices'; book_id: number; titre: string; images: { n: number; url: string; source: string; label: string }[] }
+  | BookInfoChoicesAction
   // Admin seulement : pourquoi un fournisseur d'IA a échoué pendant cette réponse (quota, requête refusée…)
   | { type: 'ai_notice'; secours: boolean; details: string[] };
 
@@ -92,3 +93,13 @@ export async function assistantEnabled(): Promise<boolean> {
     return false;
   }
 }
+
+// Infos d'un livre trouvées par l'agent de l'admin (Google Books, Open Library, IA), à choisir puis confirmer
+export type BookInfoChoicesAction = {
+  type: 'book_info_choices';
+  book_id: number;
+  titre: string;
+  actuel: { description: string | null; resume: string | null; nombre_pages: number | null };
+  choix: Record<'description' | 'resume' | 'nombre_pages', { n: number; valeur: string | number; source: string }[]>;
+  sources: { source: string; titre: string; auteurs: string[]; annee: string | null }[];
+};

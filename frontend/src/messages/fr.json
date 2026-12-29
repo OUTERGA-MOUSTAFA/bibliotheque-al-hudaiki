@@ -819,6 +819,25 @@
     "ask_about": "Parle-moi de « {title} »",
     "covers_for": "Couvertures trouvées pour « {title} »",
     "pick_cover": "Je choisis la couverture n°{n}",
-    "covers_hint": "Cliquez sur une couverture ou écrivez son numéro. Rien ne change avant votre confirmation."
+    "covers_hint": "Cliquez sur une couverture ou écrivez son numéro. Rien ne change avant votre confirmation.",
+    "book_info": {
+      "title": "Infos trouvées pour « {title} »",
+      "field_description": "Description (max 555)",
+      "field_resume": "Résumé complet",
+      "field_nombre_pages": "Pages",
+      "keep": "Garder l'actuel",
+      "empty": "Non renseigné",
+      "ai_badge": "IA — à vérifier",
+      "more": "Voir tout",
+      "less": "Réduire",
+      "hint": "Choisissez une option par champ, puis l'assistant vous demandera de confirmer.",
+      "validate": "Valider mon choix",
+      "sent": "Choix envoyé",
+      "pick": "Je choisis : {choix}",
+      "pick_description": "description n°{n}",
+      "pick_resume": "résumé n°{n}",
+      "pick_nombre_pages": "pages n°{n}",
+      "separator": ", "
+    }
   }
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { BookInfoChoices } from './BookInfoChoices';
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import { ArrowUpRight, Check, Mic, Volume2, Square, Hourglass, CalendarDays, CircleCheck, CircleAlert, Wrench, SearchX } from 'lucide-react';
@@ -170,6 +171,10 @@ function ActionCard({ action, onNavigate, onAsk }: { action: AssistantAction; on
 
   // Choix d'une couverture : un clic envoie « Je choisis la couverture n°X » dans la conversation,
   // puis l'agent prépare et demande confirmation (rien ne change avant le « oui »)
+  if (action.type === 'book_info_choices') {
+    return <BookInfoChoices action={action} onAsk={onAsk} />;
+  }
+
   if (action.type === 'cover_choices') {
     return (
       <div className="w-full rounded-xl border border-stone-200 bg-white p-3 space-y-2">

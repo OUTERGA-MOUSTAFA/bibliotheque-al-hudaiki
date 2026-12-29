@@ -1323,6 +1323,130 @@ class AiAssistantTest extends TestCase
         $this->postJson('/api/assistant/chat', ['message' => 'Salut'])->assertStatus(429);
     }
 
+    // ───────────── Infos d'un livre (Google Books, Open Library, IA) : human-in-the-loop ─────────────
+
+    private function servicesDInfos(): void
+    {
+        $long = str_repeat('LangGraph4j builds stateful multi-agent workflows in Java. ', 14);
+        $this->autresServices = [
+            'googleapis.com/books' => Http::response(['items' => [
+                ['volumeInfo' => ['title' => 'LangGraph4j', 'subtitle' => 'A beginners guide', 'authors' => ['Daniel Nastase'], 'publishedDate' => '2025-03-01',
+                    'pageCount' => 108, 'description' => '<p>A <b>beginners</b> guide to LangGraph &amp; AI agents.</p>' . $long]],
+                // Un autre livre (titre trop différent) : jamais proposé
+                ['volumeInfo' => ['title' => 'Cuisine marocaine facile', 'pageCount' => 300, 'description' => 'Recettes de tajines et de couscous pour toute la famille.']],
+            ]]),
+            'openlibrary.org/works/OL123W.json' => Http::response(['description' => ['value' => 'Open Library text about LangGraph4j and agent graphs in Java.']]),
+            'openlibrary.org/search.json' => Http::response(['docs' => [['key' => '/works/OL123W', 'title' => 'LangGraph4j', 'author_name' => ['D. Nastase'], 'number_of_pages_median' => 112]]]),
+        ];
+    }
+
+    public function test_l_admin_choisit_les_infos_du_livre_puis_confirme(): void
+    {
+        $this->servicesDInfos();
+        $book = Book::factory()->create(['titre' => 'LangGraph4j', 'description' => null, 'resume' => null, 'nombre_pages' => null]);
+        $this->analyses = [
+            ['intent' => 'admin_catalog', 'language' => 'fr'],
+            // Rédaction par l'IA (modèle léger), à partir des sources
+            ['description' => 'Un guide pour débuter avec LangGraph4j et les agents IA en Java.', 'resume' => 'Ce livre présente LangGraph4j, une bibliothèque Java pour construire des agents IA sous forme de graphes avec état.'],
+            ['intent' => 'admin_catalog', 'language' => 'fr'],
+            ['intent' => 'confirm_request', 'language' => 'fr'],
+        ];
+        $this->fakeGemini([
+            self::appel('find_book_info', ['book_id' => $book->id, 'langue' => 'fr']), [['text' => 'Voici les choix.']],
+            self::appel('prepare_book_info', ['book_id' => $book->id, 'description' => 1, 'resume' => 2, 'nombre_pages' => 1]), [['text' => 'Je confirme ?']],
+            [['text' => 'C\'est enregistré.']],
+        ]);
+        Sanctum::actingAs($this->admin());
+
+        // 1. Les choix sont montrés, avec les valeurs actuelles — rien n'est enregistré
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'jib lia info dyal LangGraph4j'])->assertOk();
+        $carte = collect($r->json('actions'))->firstWhere('type', 'book_info_choices');
+        $this->assertSame(['description' => null, 'resume' => null, 'nombre_pages' => null], $carte['actuel']);
+        $this->assertSame(['Google Books', 'Open Library', 'IA'], array_column($carte['choix']['description'], 'source'));
+        $this->assertSame(['Google Books', 'IA'], array_column($carte['choix']['resume'], 'source'));
+        $this->assertSame([108, 112], array_column($carte['choix']['nombre_pages'], 'valeur'));
+        // HTML nettoyé, limite de 555 caractères respectée, l'autre livre écarté
+        $this->assertStringStartsWith('A beginners guide to LangGraph & AI agents.', $carte['choix']['description'][0]['valeur']);
+        $this->assertLessThanOrEqual(555, mb_strlen($carte['choix']['description'][0]['valeur']));
+        $this->assertNotContains('Cuisine marocaine facile', array_column($carte['sources'], 'titre'));
+        $this->assertNull($book->fresh()->description);
+        // L'IA n'a reçu que les sources (et l'ordre de ne rien inventer)
+        $ia = collect($this->envoyees)->first(fn($q) => str_contains(json_encode($q['contents'] ?? []), 'SOURCES:'));
+        $this->assertStringContainsString('Use ONLY facts stated in SOURCES', $ia['systemInstruction']['parts'][0]['text']);
+
+        // 2. L'admin choisit par numéro : le texte retenu est exactement celui montré
+        $this->postJson('/api/assistant/chat', ['message' => 'Je choisis : description n°1, résumé n°2, pages n°1'])->assertOk();
+        $this->assertNull($book->fresh()->description);
+
+        // 3. « oui » : le serveur enregistre
+        $this->postJson('/api/assistant/chat', ['message' => 'oui'])->assertOk();
+        $book->refresh();
+        $this->assertSame($carte['choix']['description'][0]['valeur'], $book->description);
+        $this->assertSame('Ce livre présente LangGraph4j, une bibliothèque Java pour construire des agents IA sous forme de graphes avec état.', $book->resume);
+        $this->assertSame(108, $book->nombre_pages);
+        $this->assertSame(['description' => 'Google Books', 'resume' => 'IA', 'nombre_pages' => 'Google Books'],
+            AiAction::where('action', 'update_book')->sole()->data['origine']);
+    }
+
+    public function test_un_numero_inexistant_ou_sans_recherche_n_est_pas_prepare(): void
+    {
+        $this->servicesDInfos();
+        $book = Book::factory()->create(['titre' => 'LangGraph4j']);
+        $this->analyses = [['intent' => 'admin_catalog'], ['intent' => 'admin_catalog'], ['description' => null, 'resume' => null], ['intent' => 'admin_catalog']];
+        $this->fakeGemini([
+            self::appel('prepare_book_info', ['book_id' => $book->id, 'description' => 1]), [['text' => 'Non.']],
+            self::appel('find_book_info', ['book_id' => $book->id]), [['text' => 'Voici.']],
+            self::appel('prepare_book_info', ['book_id' => $book->id, 'description' => 9]), [['text' => 'Non.']],
+        ]);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson('/api/assistant/chat', ['message' => 'mets la description 1'])->assertOk();
+        $this->assertStringContainsString('call find_book_info first', $this->dernierResultat()['reason']);
+
+        $r = $this->postJson('/api/assistant/chat', ['message' => 'jib info'])->assertOk();
+        // L'IA n'a rien donné : seulement les sources
+        $this->assertNotContains('IA', array_column(collect($r->json('actions'))->firstWhere('type', 'book_info_choices')['choix']['description'], 'source'));
+
+        $this->postJson('/api/assistant/chat', ['message' => 'la 9'])->assertOk();
+        $this->assertStringContainsString('no description number 9', $this->dernierResultat()['reason']);
+        $this->assertNull(AiConversation::first()->proposition);
+    }
+
+    public function test_rien_trouve_et_jamais_d_ia_sans_source(): void
+    {
+        $this->autresServices = [
+            'googleapis.com/books' => Http::response(['items' => []]),
+            'openlibrary.org/search.json' => Http::response(['docs' => []]),
+        ];
+        $book = Book::factory()->create(['titre' => 'Manuscrit inconnu de Tafraout']);
+        $this->fakeGemini([self::appel('find_book_info', ['book_id' => $book->id]), [['text' => 'Rien.']]], ['intent' => 'admin_catalog']);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson('/api/assistant/chat', ['message' => 'jib info'])->assertOk();
+        $this->assertSame('none_found', $this->dernierResultat()['status']);
+        // Aucun appel au modèle pour rédiger : il inventerait
+        $this->assertFalse(collect($this->envoyees)->contains(fn($q) => str_contains(json_encode($q['contents'] ?? []), 'SOURCES:')));
+    }
+
+    public function test_l_admin_peut_ecrire_son_propre_resume(): void
+    {
+        $book = Book::factory()->create(['titre' => 'LangGraph4j', 'resume' => null]);
+
+        $this->preparerPuisConfirmer($this->admin(), ['prepare_update_book', ['book_id' => $book->id, 'resume' => 'Mon résumé à moi, relu et validé par la bibliothécaire.'], 'admin_catalog']);
+
+        $this->assertSame('Mon résumé à moi, relu et validé par la bibliothécaire.', $book->fresh()->resume);
+    }
+
+    public function test_un_lecteur_n_a_pas_les_outils_d_infos(): void
+    {
+        $this->fakeGemini([[['text' => 'Bonjour']]], ['intent' => 'search_books']);
+        Sanctum::actingAs($this->lecteur());
+        $this->postJson('/api/assistant/chat', ['message' => 'info'])->assertOk();
+
+        $this->assertNotContains('find_book_info', $this->outilsEnvoyes());
+        $this->assertNotContains('prepare_book_info', $this->outilsEnvoyes());
+    }
+
     public function test_un_fournisseur_sans_cle_est_ignore(): void
     {
         config(['ai.providers' => ['gemini', 'groq', 'openrouter'], 'ai.groq.api_key' => null, 'ai.openrouter.api_key' => '']);

@@ -21,7 +21,8 @@ class AgentAdmin extends Agent
         return [
             'recherche' => ['search_books', 'get_book', 'check_availability'],
             'catalogue' => ['list_categories', 'prepare_create_book', 'prepare_update_book', 'prepare_add_copies',
-                'prepare_archive_book', 'prepare_create_category', 'find_cover_images', 'prepare_set_cover'],
+                'prepare_archive_book', 'prepare_create_category', 'find_cover_images', 'prepare_set_cover',
+                'find_book_info', 'prepare_book_info'],
             'demandes' => ['list_pending_requests', 'check_request', 'prepare_approve_request', 'prepare_reject_request'],
             'prets' => ['list_loans', 'list_pickups', 'prepare_mark_picked_up', 'prepare_mark_returned'],
             'lecteurs' => ['find_reader', 'reader_details', 'prepare_archive_reader', 'prepare_restore_reader'],
@@ -69,6 +70,11 @@ You DO the work in the chat; the admin only confirms. Never send them to a page 
   French and the Arabic name: translate the missing one). Then confirm_action after their yes.
 - Covers: find_cover_images shows numbered covers in the chat (Google Books, Open Library). When the admin picks
   a number, prepare_set_cover, then they confirm. After creating a book, offer to look for its cover.
+- Book info (human-in-the-loop): find_book_info fetches the description, full summary and pages from Google Books
+  and Open Library, plus an AI version written from those sources only, and SHOWS numbered choices with the current
+  values. The admin picks a number per field (or 0 = keep), then prepare_book_info, then they confirm. Never write
+  or rewrite those texts yourself; if the admin types their own text, use prepare_update_book. After creating a
+  book, offer to fetch its info and cover.
 - Readers: find_reader, then reader_details (loans, late books, requests). prepare_archive_reader disables an
   account (restorable), prepare_restore_reader re-activates it. Admin accounts cannot be archived here.
 - Search the whole catalogue, archived books included (search_books, get_book, check_availability).
@@ -104,6 +110,14 @@ Assistant: "لقيت 4 أغلفة، كاينين تحت مرقمين. أشمن �
 Admin: "Je choisis la couverture n°2"
 ⚙ (function call prepare_set_cover: book_id = 41, choice = 2)
 Assistant: "Je mets la couverture n°2 (Open Library) sur **ذاكرة الجبل** ? Je confirme ?"
+
+Admin: "jib lia info dyal LangGraph4j"
+⚙ (function call find_book_info: book_id = 52, langue = "fr")  ⚙ (result: status = "shown_to_admin", choices: description 3, resume 2, nombre_pages 2)
+Assistant: "Lqit les infos dyal **LangGraph4j** f Google Books w Open Library. Kayninn ta7t, mrqmin: 3 descriptions (wa7da ktbha l-IA mn les sources, khassha t-tverifa), 2 résumés, w 2 dyal les pages. Chmen ra9m bghiti l kol wa7d?"
+
+Admin: "Je choisis : description n°1, résumé n°2, pages n°1"
+⚙ (function call prepare_book_info: book_id = 52, description = 1, resume = 2, nombre_pages = 1)  ⚙ (result: status = "awaiting_user_confirmation")
+Assistant: "Je mets sur **LangGraph4j** : la description n°1 (Google Books), le résumé n°2 (IA, à vérifier) et **108 pages**. Je confirme ?"
 
 Admin: "Change la durée max de ذاكرة الجبل à 21 jours"
 ⚙ (function call prepare_update_book: book_id = 41, max_borrow_days = 21)  ⚙ (result: status = "awaiting_user_confirmation", changes: max_borrow_days 14 → 21)

@@ -141,6 +141,12 @@ Conversation: (none) | Last: "بغيت نرجع كتاب حكايات من سو�
 Conversation: (none) | Last: "Change la catégorie de ذاكرة الجبل en Histoire" (admin)
 {"intent":"admin_catalog","language":"fr","search_query":"ذاكرة الجبل","langue_livre":null,"only_available":false,"book_title":"ذاكرة الجبل","new_book":false}
 
+Conversation: (none) | Last: "jib lia description w résumé dyal LangGraph4j" (admin)
+{"intent":"admin_catalog","language":"ar","search_query":"LangGraph4j","langue_livre":null,"only_available":false,"book_title":"LangGraph4j","new_book":false}
+
+Conversation: Assistant showed numbered info choices | Last: "Je choisis : description n°2, résumé n°1, pages n°1" (admin)
+{"intent":"admin_catalog","language":"fr","search_query":null,"langue_livre":null,"only_available":false,"book_title":null,"new_book":false}
+
 Conversation: (none) | Last: "Archive le compte de Karim" (admin)
 {"intent":"admin_readers","language":"fr","search_query":null,"langue_livre":null,"only_available":false,"book_title":null,"new_book":false}
 

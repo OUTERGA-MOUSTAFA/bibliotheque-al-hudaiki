@@ -14,7 +14,7 @@ class VerifierLivre extends Hook
 {
     // Outils qui renvoient « Book not found » quand le modèle se trompe d'identifiant
     private const OUTILS_LIVRE = ['get_book', 'check_availability', 'propose_book_request', 'prepare_add_copies',
-        'prepare_archive_book', 'prepare_update_book', 'find_cover_images'];
+        'prepare_archive_book', 'prepare_update_book', 'find_cover_images', 'find_book_info'];
 
     // Pas de vérification : confirmation (« oui ») et messages sans rapport avec un livre
     private const SANS_VERIFICATION = ['confirm_request', 'smalltalk', 'out_of_scope', 'library_info', 'admin_stats'];
