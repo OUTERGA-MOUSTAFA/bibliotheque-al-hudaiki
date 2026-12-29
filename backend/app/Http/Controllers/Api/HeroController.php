@@ -12,7 +12,8 @@ use Illuminate\Validation\Rule;
 // Bannière de la page d'accueil (« hero ») : modèle d'affichage + diapositives bilingues
 class HeroController extends Controller
 {
-    private const MODELES = ['classique', 'carrousel', 'image'];
+    // eventail : couvertures des livres les plus empruntés en éventail (pas besoin de diapositive)
+    private const MODELES = ['classique', 'carrousel', 'image', 'eventail'];
 
     // Public : réglages + diapositives actives, textes dans la langue demandée
     public function show()

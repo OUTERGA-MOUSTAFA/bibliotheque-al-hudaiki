@@ -6,7 +6,7 @@ import PopularCarousel from '@/components/home/PopularCarousel';
 import Categories from '@/components/home/Categories';
 import Sponsors from '@/components/home/Sponsors';
 import NewBooks from '@/components/home/NewBooks';
-import AmazighBand from '@/components/tafraout/AmazighBand';
+import AmazighRibbon from '@/components/tafraout/AmazighRibbon';
 import { setRequestLocale } from 'next-intl/server';
 
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
@@ -29,12 +29,12 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   return (
     <>
-      <Hero data={hero} />
-      <AmazighBand />
+      <Hero data={hero} livres={popular.data || []} />
+      <AmazighRibbon />
       <PopularCarousel books={popular.data || []} />
       <Categories categories={categories || []} />
       <NewBooks compte={compte} periodeInitiale={periode} livresInitiaux={nouveautes.data || []} />
       <Sponsors sponsors={sponsors || []} />
     </>
   );
-}
+}

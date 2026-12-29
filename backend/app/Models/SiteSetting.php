@@ -16,7 +16,7 @@ class SiteSetting extends Model
 
     // Valeurs par défaut du hero : le modèle « classique » reproduit la bannière d'origine
     public const HERO_DEFAUTS = [
-        'modele' => 'classique',   // classique | carrousel | image
+        'modele' => 'classique',   // classique | carrousel | image | eventail
         'defilement' => 6,         // secondes entre deux diapositives
         'afficher_stats' => true,  // compteurs sous le titre (modèle classique)
     ];

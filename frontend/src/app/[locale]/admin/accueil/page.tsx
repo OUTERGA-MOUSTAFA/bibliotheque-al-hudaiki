@@ -14,7 +14,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { AdminHeroSlide, HeroModele, HeroReglages } from '@/types';
 
-const MODELES: HeroModele[] = ['classique', 'carrousel', 'image'];
+const MODELES: HeroModele[] = ['eventail', 'classique', 'carrousel', 'image'];
+// Modèles qui ont besoin d'au moins une diapositive (les autres ont des textes par défaut)
+const AVEC_DIAPOSITIVES: HeroModele[] = ['carrousel', 'image'];
 const VITESSES = [4, 5, 6, 8, 10, 12, 15];
 
 type Langue = 'fr' | 'ar';
@@ -119,7 +121,8 @@ export default function AdminAccueilPage() {
       {/* ── Modèle d'affichage ── */}
       <section className="bg-white rounded-2xl shadow-soft border border-stone-200 p-6">
         <h2 className="font-bold text-stone-900 mb-4 flex items-center gap-2"><LayoutTemplate size={18} /> {t('hero_layout')}</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4" role="radiogroup" aria-label={t('hero_layout')}>
+        <p className="text-sm text-stone-500 -mt-2 mb-5">{t('hero_layout_hint')}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5" role="radiogroup" aria-label={t('hero_layout')}>
           {MODELES.map((m) => {
             const choisi = reglages.modele === m;
             return (
@@ -129,25 +132,43 @@ export default function AdminAccueilPage() {
                 role="radio"
                 aria-checked={choisi}
                 onClick={() => !choisi && enregistrerReglages({ modele: m })}
-                className={`relative text-start rounded-2xl border-2 p-3 transition ${choisi ? 'border-brand-600 bg-brand-50/50' : 'border-stone-200 hover:border-stone-300'}`}
+                // Choisi : anneau vert épais, carte soulevée et pastille « Affiché sur le site » ;
+                // les autres restent en retrait (aperçu un peu éteint) et se rallument au survol
+                className={`group relative text-start rounded-2xl p-3 transition-all duration-300 outline-none
+                  focus-visible:ring-4 focus-visible:ring-brand-300
+                  ${choisi
+                    ? 'bg-brand-50 ring-[3px] ring-brand-600 shadow-[0_18px_40px_-18px_rgba(30,107,85,0.6)] -translate-y-1'
+                    : 'bg-white ring-1 ring-stone-200 hover:ring-stone-300 hover:-translate-y-0.5 hover:shadow-soft-lg'}`}
               >
-                {choisi && (
-                  <span className="absolute top-3 end-3 w-6 h-6 rounded-full bg-brand-600 text-white flex items-center justify-center"><Check size={14} /></span>
-                )}
-                <ApercuModele modele={m} />
-                <div className="mt-3 font-semibold text-stone-900">{t(`layout_${m}`)}</div>
+                <div className={`transition duration-300 ${choisi ? '' : 'saturate-[0.55] opacity-80 group-hover:saturate-100 group-hover:opacity-100'}`}>
+                  <ApercuModele modele={m} />
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <span className={`font-semibold ${choisi ? 'text-brand-800' : 'text-stone-900'}`}>{t(`layout_${m}`)}</span>
+                  {m === 'eventail' && !choisi && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gold-100 text-gold-800">{t('layout_new')}</span>
+                  )}
+                </div>
                 <div className="text-xs text-stone-500 mt-0.5">{t(`layout_${m}_desc`)}</div>
+                <div className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition
+                  ${choisi ? 'bg-brand-600 text-white' : 'bg-stone-100 text-stone-500 group-hover:bg-stone-200'}`}>
+                  {choisi ? <><Check size={13} strokeWidth={3} /> {t('layout_selected')}</> : t('layout_choose')}
+                </div>
               </button>
             );
           })}
         </div>
 
-        {reglages.modele !== 'classique' && visibles === 0 && (
+        {reglages.modele === 'eventail' && (
+          <p className="mt-5 text-sm text-brand-800 bg-brand-50 border border-brand-100 rounded-xl px-4 py-3">{t('hero_eventail_hint')}</p>
+        )}
+
+        {AVEC_DIAPOSITIVES.includes(reglages.modele) && visibles === 0 && (
           <p className="mt-4 text-sm text-gold-800 bg-gold-50 border border-gold-200 rounded-xl px-4 py-3">{t('hero_needs_slide')}</p>
         )}
 
         <div className="mt-6 flex flex-wrap items-center gap-6">
-          {reglages.modele !== 'classique' && (
+          {AVEC_DIAPOSITIVES.includes(reglages.modele) && (
             <label className="flex items-center gap-3 text-sm text-stone-700">
               {t('hero_speed')}
               <select
@@ -252,6 +273,32 @@ function ApercuModele({ modele }: { modele: HeroModele }) {
         <div className="absolute inset-0 bg-gradient-to-r rtl:bg-gradient-to-l from-black/60 to-transparent" />
         <div className="relative space-y-1.5">{ligne('w-1/2', 'bg-white')}{ligne('w-2/5', 'bg-white')}{ligne('w-1/3', 'bg-white/60')}<div className="h-3 w-10 rounded bg-white mt-2" /></div>
         <div className="absolute bottom-2 inset-x-3 flex gap-1.5">{[0, 1, 2, 3].map((k) => <div key={k} className={`h-0.5 flex-1 ${k === 0 ? 'bg-white' : 'bg-white/40'}`} />)}</div>
+      </div>
+    );
+  }
+  if (modele === 'eventail') {
+    // Mini éventail de couvertures : il s'ouvre un peu plus au survol de la carte
+    const couleurs = ['bg-granite-400', 'bg-gold-400', 'bg-brand-500', 'bg-indigo-night-700', 'bg-granite-200'];
+    return (
+      <div className="aspect-video rounded-xl bg-cream border border-granite-100 relative overflow-hidden flex flex-col items-center pt-[9%]" aria-hidden>
+        <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_70%,#f8e0d7_0%,transparent_70%)]" />
+        <div className="relative space-y-1 flex flex-col items-center w-full">{ligne('w-1/2', 'bg-night')}{ligne('w-1/3', 'bg-night')}</div>
+        <div className="relative mt-[7%] h-[42%] w-full">
+          {couleurs.map((c, i) => {
+            const k = i - 2;
+            return (
+              <div
+                key={c}
+                className={`absolute left-1/2 top-1/2 h-full aspect-[2/3] rounded-[4px] shadow-[0_6px_10px_-4px_rgba(29,39,71,0.5)] ring-1 ring-white/60 ${c}
+                  transition-transform duration-500 ease-out [transform:translate(-50%,-50%)_translateX(calc(var(--k)*58%))_translateY(calc(var(--k)*var(--k)*3%))_rotate(calc(var(--k)*5deg))]
+                  group-hover:[transform:translate(-50%,-50%)_translateX(calc(var(--k)*78%))_translateY(calc(var(--k)*var(--k)*4%))_rotate(calc(var(--k)*7deg))]`}
+                style={{ ['--k' as string]: k, zIndex: i } as React.CSSProperties}
+              />
+            );
+          })}
+          <div className="absolute start-[16%] -top-[8%] h-2 w-7 rounded-full bg-brand-600" />
+          <div className="absolute end-[16%] top-0 h-2 w-6 rounded-full bg-gold-400" />
+        </div>
       </div>
     );
   }

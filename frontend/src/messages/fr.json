@@ -87,7 +87,15 @@
       "jour": "Aujourd’hui",
       "semaine": "7 derniers jours",
       "mois": "30 derniers jours"
-    }
+    },
+    "fan_title": "Toute une bibliothèque entre vos mains",
+    "fan_subtitle": "Cherchez un livre en arabe, en français ou en anglais, réservez-le en ligne et passez le prendre à Tafraout.",
+    "fan_cta": "Voir le catalogue",
+    "fan_cta_new": "Les nouveautés",
+    "fan_title2": "Réservez en ligne, retirez à la bibliothèque",
+    "fan_text2": "Choisissez un livre, l’équipe le met de côté pour vous, et vous passez le chercher quand il est prêt.",
+    "fan_cta2": "Choisir un livre",
+    "fan_tag_new": "Nouveau"
   },
   "book": {
     "available": "Disponible",
@@ -543,7 +551,14 @@
     },
     "new_badge": "Nouveau",
     "search_loans": "Lecteur ou titre…",
-    "no_loans_found": "Aucun emprunt trouvé"
+    "no_loans_found": "Aucun emprunt trouvé",
+    "hero_layout_hint": "Le modèle entouré en vert est celui que voient les visiteurs. Cliquez sur un autre pour le mettre en ligne.",
+    "layout_eventail": "Éventail",
+    "layout_eventail_desc": "Les couvertures des livres les plus empruntés s’ouvrent en éventail, puis se rangent en escalier au défilement.",
+    "layout_new": "Nouveau",
+    "layout_selected": "Affiché sur le site",
+    "layout_choose": "Choisir ce modèle",
+    "hero_eventail_hint": "Les couvertures viennent des livres les plus empruntés. Le titre, le texte et le bouton viennent de la 1re diapositive ; la 2e donne le texte qui s’écrit pendant le défilement. Sans diapositive, des textes par défaut sont affichés."
   },
   "footer": {
     "rights": "Tous droits réservés",

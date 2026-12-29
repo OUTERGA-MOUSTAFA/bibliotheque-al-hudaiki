@@ -5,17 +5,22 @@ import { useTranslations, useLocale } from 'next-intl';
 import { Link } from '@/navigation';
 import { ArrowLeft, ArrowRight, Search } from 'lucide-react';
 import GraniteLandscape from '@/components/tafraout/GraniteLandscape';
-import type { HeroData, HeroSlide } from '@/types';
+import type { Book, HeroData, HeroSlide } from '@/types';
 import HeroCarousel from './hero/HeroCarousel';
 import HeroSplit from './hero/HeroSplit';
+import HeroEventail from './hero/HeroEventail';
 import HeroLink, { imageNonOptimisee } from './hero/HeroLink';
 
 // Bannière d'accueil : le modèle et les diapositives sont choisis par l'admin (Administration → Page d'accueil).
 // Sans diapositive, on garde la bannière d'origine (modèle « classique »).
-export default function Hero({ data }: { data?: HeroData }) {
+// « Éventail » n'a pas besoin de diapositive : il montre les couvertures des livres (`livres`).
+export default function Hero({ data, livres = [] }: { data?: HeroData; livres?: Book[] }) {
   const reglages = data?.reglages;
   const slides = data?.slides ?? [];
 
+  if (reglages?.modele === 'eventail' && livres.length >= 3) {
+    return <HeroEventail slides={slides} livres={livres} />;
+  }
   if (slides.length && reglages?.modele === 'carrousel') {
     return <HeroCarousel slides={slides} secondes={reglages.defilement} />;
   }

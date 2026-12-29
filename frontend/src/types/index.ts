@@ -160,7 +160,7 @@ export interface DashboardData {
 }
 
 // ── Bannière de la page d'accueil (hero) ──
-export type HeroModele = 'classique' | 'carrousel' | 'image';
+export type HeroModele = 'classique' | 'carrousel' | 'image' | 'eventail';
 
 export interface HeroReglages {
   modele: HeroModele;

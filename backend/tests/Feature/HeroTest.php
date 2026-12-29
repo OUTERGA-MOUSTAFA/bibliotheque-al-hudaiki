@@ -148,6 +148,14 @@ class HeroTest extends TestCase
         $this->putJson('/api/admin/hero/settings', ['modele' => 'inconnu'])->assertStatus(422);
     }
 
+    public function test_le_modele_eventail_est_accepte_sans_diapositive(): void
+    {
+        $this->admin();
+
+        $this->putJson('/api/admin/hero/settings', ['modele' => 'eventail'])->assertOk()->assertJsonPath('modele', 'eventail');
+        $this->getJson('/api/hero')->assertJsonPath('reglages.modele', 'eventail')->assertJsonCount(0, 'slides');
+    }
+
     public function test_un_lecteur_ne_peut_pas_modifier_le_hero(): void
     {
         $u = User::factory()->create(['nom' => 'L', 'prenom' => 'Lecteur', 'statut' => 'actif']);
