@@ -45,7 +45,8 @@ export default function AdminSidebar() {
         );
       })}
     </nav>
-    <aside className="w-64 bg-night text-white min-h-screen flex flex-col shrink-0 hidden md:flex">
+    {/* Reste en place sous l'en-tête (64 px) pendant que la page de droite défile ; le menu défile tout seul s'il est trop long */}
+    <aside className="w-64 bg-night text-white hidden md:flex flex-col shrink-0 sticky top-16 self-start h-[calc(100dvh-4rem)]">
       <div className="p-6 border-b border-white/10">
         <div className="text-[10px] font-bold text-gold-400 tracking-[0.2em] uppercase">{t('panel')}</div>
         <div className="text-sm font-bold mt-1">{tFooter('brand')}</div>

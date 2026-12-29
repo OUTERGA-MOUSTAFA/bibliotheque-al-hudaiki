@@ -5,7 +5,7 @@ import AmazighBand from './AmazighBand';
 
 // La frise amazighe devient trois cordes en 3D (Three.js) qui bougent comme la mer :
 //  - devant, une corde torsadée (trois brins) tissée du motif des tapis de l'Anti-Atlas ;
-//  - derrière, deux cordes plus fines, couleur granit et nuit, estompées par la distance ;
+//  - derrière, deux cordes plus fines, du même motif en couleurs granit et nuit, estompées par la distance ;
 //  - une houle douce et continue (vagues de Gerstner : crêtes plus pointues, creux plus larges),
 //    et de temps en temps une grande vague qui arrive du côté (de la gauche en français, de la droite
 //    en arabe) et soulève les cordes l'une après l'autre, de la plus lointaine à la plus proche ;
@@ -20,6 +20,8 @@ import AmazighBand from './AmazighBand';
 const DEBORD = 110; // px de canevas au-dessus et au-dessous de la frise
 const FOND = 0xfbf5f2; // crème du site : les cordes lointaines s'y fondent
 
+type Palette = { fond: string; losange: string; coeur: string; demi: string; dents: string };
+
 type Corde = {
   rayon: number; // px
   z: number; // profondeur (négatif = plus loin)
@@ -27,14 +29,23 @@ type Corde = {
   retard: number; // s : la grande vague l'atteint plus tôt ou plus tard
   pousse: number; // part de l'onde du curseur reçue
   brins: number; // creux des brins torsadés (0 = lisse)
-  couleur?: number;
-  motif?: boolean;
+  palette: Palette; // même motif de tapis, couleurs propres à chaque corde
 };
 
+// Les trois cordes portent le motif du tapis, chacune dans ses couleurs (nuit, granit, safran)
 const CORDES: Corde[] = [
-  { rayon: 7, z: -300, decalage: 46, retard: -0.9, pousse: 0.3, brins: 0.24, couleur: 0x45507e },
-  { rayon: 8.5, z: -150, decalage: 25, retard: -0.45, pousse: 0.55, brins: 0.24, couleur: 0xc87157 },
-  { rayon: 12.5, z: 0, decalage: 0, retard: 0, pousse: 1, brins: 0.13, motif: true },
+  {
+    rayon: 9, z: -300, decalage: 48, retard: -0.9, pousse: 0.3, brins: 0.16,
+    palette: { fond: '#45507e', losange: '#e5a833', coeur: '#fbf5f2', demi: '#e8a890', dents: '#eef0f7' },
+  },
+  {
+    rayon: 10.5, z: -150, decalage: 26, retard: -0.45, pousse: 0.55, brins: 0.15,
+    palette: { fond: '#a85a44', losange: '#f1c4b5', coeur: '#1d2747', demi: '#e5a833', dents: '#fcf1ed' },
+  },
+  {
+    rayon: 12.5, z: 0, decalage: 0, retard: 0, pousse: 1, brins: 0.13,
+    palette: { fond: '#1d2747', losange: '#c87157', coeur: '#e5a833', demi: '#f1c4b5', dents: '#fbf5f2' },
+  },
 ];
 
 export default function AmazighRibbon() {
@@ -72,7 +83,7 @@ export default function AmazighRibbon() {
 }
 
 // Motif du tapis (même dessin que AmazighBand), dessiné en grand pour rester net
-function textureMotif(THREE: typeof import('three'), anisotropie: number) {
+function textureMotif(THREE: typeof import('three'), anisotropie: number, p: Palette) {
   const e = 8; // 1 unité du motif = 8 px de texture
   const c = document.createElement('canvas');
   c.width = 48 * e;
@@ -87,14 +98,14 @@ function textureMotif(THREE: typeof import('three'), anisotropie: number) {
     g.fill();
     g.globalAlpha = 1;
   };
-  g.fillStyle = '#1d2747';
+  g.fillStyle = p.fond;
   g.fillRect(0, 0, c.width, c.height);
-  chemin([[24, 3], [35, 12], [24, 21], [13, 12]], '#c87157');
-  chemin([[24, 8], [29, 12], [24, 16], [19, 12]], '#e5a833');
-  chemin([[0, 3], [11, 12], [0, 21]], '#f1c4b5');
-  chemin([[48, 3], [37, 12], [48, 21]], '#f1c4b5');
-  chemin([[0, 0], [6, 3], [12, 0], [18, 3], [24, 0], [30, 3], [36, 0], [42, 3], [48, 0]], '#fbf5f2', 0.9);
-  chemin([[0, 24], [6, 21], [12, 24], [18, 21], [24, 24], [30, 21], [36, 24], [42, 21], [48, 24]], '#fbf5f2', 0.9);
+  chemin([[24, 3], [35, 12], [24, 21], [13, 12]], p.losange);
+  chemin([[24, 8], [29, 12], [24, 16], [19, 12]], p.coeur);
+  chemin([[0, 3], [11, 12], [0, 21]], p.demi);
+  chemin([[48, 3], [37, 12], [48, 21]], p.demi);
+  chemin([[0, 0], [6, 3], [12, 0], [18, 3], [24, 0], [30, 3], [36, 0], [42, 3], [48, 0]], p.dents, 0.9);
+  chemin([[0, 24], [6, 21], [12, 24], [18, 21], [24, 24], [30, 21], [36, 24], [42, 21], [48, 24]], p.dents, 0.9);
 
   const t = new THREE.CanvasTexture(c);
   t.wrapS = THREE.RepeatWrapping;
@@ -130,7 +141,7 @@ function lancer(THREE: typeof import('three'), zone: HTMLDivElement, quandPret: 
   soleil.position.set(-0.35 * sens, 1, 0.8);
   scene.add(soleil);
 
-  const motif = textureMotif(THREE, renderer.capabilities.getMaxAnisotropy());
+  const anisotropie = renderer.capabilities.getMaxAnisotropy();
   const N = petit ? 120 : 200; // segments le long d'une corde
   const R = petit ? 12 : 16; // segments autour
 
@@ -150,12 +161,11 @@ function lancer(THREE: typeof import('three'), zone: HTMLDivElement, quandPret: 
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
-    const matiere = c.motif
-      ? new THREE.MeshLambertMaterial({ map: motif })
-      : new THREE.MeshLambertMaterial({ color: c.couleur });
+    const motif = textureMotif(THREE, anisotropie, c.palette);
+    const matiere = new THREE.MeshLambertMaterial({ map: motif });
     const mesh = new THREE.Mesh(geo, matiere);
     scene.add(mesh);
-    return { ...c, geo, matiere, positions, uvs };
+    return { ...c, geo, matiere, motif, positions, uvs };
   });
 
   // Onde libre poussée par le curseur (équation des ondes, partagée par les trois cordes)
@@ -251,7 +261,7 @@ function lancer(THREE: typeof import('three'), zone: HTMLDivElement, quandPret: 
         pts[i * 3 + 2] = c.z + 10 * Math.sin(x * 0.004 + t * 0.5);
       }
       // Anneaux autour du centre, avec trois brins torsadés qui roulent lentement
-      const tour = c.motif ? 2 : 1; // le motif fait deux fois le tour de la corde
+      const tour = 2; // le motif fait deux fois le tour de la corde
       const pas = (2 * Math.PI * c.rayon) / tour * 2; // un motif garde ses proportions (48 × 24)
       for (let i = 0; i <= N; i++) {
         const i0 = Math.max(i - 1, 0);
@@ -328,8 +338,8 @@ function lancer(THREE: typeof import('three'), zone: HTMLDivElement, quandPret: 
     for (const c of cordes) {
       c.geo.dispose();
       c.matiere.dispose();
+      c.motif.dispose();
     }
-    motif.dispose();
     renderer.dispose();
     canvas.remove();
   };
